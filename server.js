@@ -770,6 +770,21 @@ const jobQueue = []; let jobsRunning = 0;
 function enqueue(fn) { jobQueue.push(fn); pump(); }
 function pump() { while (jobsRunning < 2 && jobQueue.length) { const fn = jobQueue.shift(); jobsRunning++; Promise.resolve().then(fn).catch(e => console.error("job", e.message)).finally(() => { jobsRunning--; pump(); }); } }
 
+// Email (or WeChat ID) and password, or a blank email and the studio password -> the person, or null.
+function signInWith(email, pw) {
+  email = String(email || "").trim().toLowerCase();
+  if (!email) return APP_PASSWORD && samePass(pw) ? OWNER : null;
+  const wx = email.replace(/^@/, ""); const u = people.users.find(x => !x.disabled && ((x.email && x.email === email) || (x.wechat && x.wechat.toLowerCase() === wx)));
+  if (u && checkPass(u, pw)) return u;
+  if (!u) hashPass(pw, "x");
+  return null;
+}
+const claude = require("./mcp.js")({
+  port: PORT, secret: () => people.secret, ownerVer: () => OWNER_VER, tokenFor, currentUser, readBody, libLabel: LIB_LABEL,
+  findUser: id => id === "owner" ? (APP_PASSWORD ? OWNER : null) : people.users.find(x => x.id === id) || null,
+  signIn: (email, pw) => { const u = signInWith(email, pw); if (u && u.id !== "owner") { u.lastLogin = u.lastSeen = new Date().toISOString(); savePeople(); } return u; },
+});
+
 /* ---------------- server ---------------- */
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
@@ -783,9 +798,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/login" && req.method === "POST") {
       const body = new URLSearchParams((await readBody(req, 10000)).toString("utf8"));
       const email = String(body.get("email") || "").trim().toLowerCase(), pw = body.get("password") || "";
-      let who = null;
-      if (!email) { if (APP_PASSWORD && samePass(pw)) who = OWNER; }
-      else { const wx = email.replace(/^@/, ""); const u = people.users.find(x => !x.disabled && ((x.email && x.email === email) || (x.wechat && x.wechat.toLowerCase() === wx))); if (u && checkPass(u, pw)) who = u; else if (!u) hashPass(pw, "x"); }
+      const who = signInWith(email, pw);
       if (who) {
         if (who.id !== "owner") { who.lastLogin = who.lastSeen = new Date().toISOString(); savePeople(); }
         res.writeHead(303, { Location: who.mustChange ? "/change-password" : "/", "Set-Cookie": `sb_session=${tokenFor(who)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${req.headers["x-forwarded-proto"] === "https" ? "; Secure" : ""}` });
@@ -795,6 +808,8 @@ const server = http.createServer(async (req, res) => {
       return send(res, 401, loginPage(true), { "Content-Type": "text/html; charset=utf-8" });
     }
     if (p === "/login") return send(res, 200, loginPage(false), { "Content-Type": "text/html; charset=utf-8" });
+    // Claude's connector (mcp.js): its own sign-in at /oauth/* and the tools at /mcp.
+    if (await claude(req, res, p)) return;
     if (p === "/logout") { res.writeHead(303, { Location: "/login", "Set-Cookie": "sb_session=; Path=/; Max-Age=0" }); return res.end(); }
     const me = currentUser(req);
     if (!me) {
@@ -1690,8 +1705,11 @@ Reply with JSON only: {"matches":[{"s":1,"c":5,"score":82}]}  (s = sheet number,
       let n = 1; while (used.has(n)) n++;
       const code = `${prefix}-${n}`;
       let photo = null;
-      if (typeof b.photo === "string" && b.photo.length < 3e6) {
-        const buf = Buffer.from(b.photo, "base64");
+      // The library sends the cropped thumbnail; without one (Claude's connector), use the full-size copy or the catalogue's thumbnail.
+      let given = typeof b.photo === "string" && b.photo.length < 3e6 ? Buffer.from(b.photo, "base64") : null;
+      if (!given) for (const fp of [path.join(LIB_FULL_DIR, file), path.join(LIB_THUMB_DIR, file)]) { try { given = await fsp.readFile(fp); break; } catch (_) {} }
+      if (given) {
+        const buf = given;
         if (buf.length && sniffBuf(buf) === "image/jpeg") {
           photo = crypto.randomBytes(16).toString("hex");
           await fsp.writeFile(path.join(BLOB_DIR, photo), buf);

@@ -2520,10 +2520,9 @@ function renderLayer(passive){
         <div><span class="eyebrow">Order by</span><b class="${u&&u.cls==="crit"?"crit":""}">${fmtD(ob,true)}</b></div>
         ${noPrices()?"":`<div><span class="eyebrow">${isClient()?"Unit price":"Unit cost"}</span><b class="${hot(it,"unitCost","unitCostCNY","priceBase")}">${it.unitCost?(isClient()?fmtC(Number(it.unitCost),"CAD"):"$"+Number(it.unitCost).toLocaleString("en-CA")):"—"}</b></div>`}
       </div>
-      ${isClient()?"":hsSection(it,ed)}
+      ${inFurniture(it)?furSection(it,ed):finSection(it,ed)}
 
       ${agentNotesSection(it)}
-      ${extraImagesSection(it,ed&&!!assets)}
       <section class="sec refsec"><header><h5>Drawings &amp; references</h5><span class="mono muted">${(it.refs||[]).length}${ed&&assets?" · drop PDFs or images here":""}</span></header>
         ${scanPanel(it)}
         <div class="refs">${(it.refs||[]).map((r,i)=>{const href=r.asset?"/_blob/"+r.asset:r.url;return`<div class="ref"><span class="kind">${esc(r.kind)}</span><span class="mono no">${esc(r.no||"")}</span>${r.asset?`<a class="t" href="${esc(href)}" data-viewref="${it.id}:${i}">${esc(r.title||r.no||"Open")}</a>`:href?`<a class="t" href="${esc(href)}" target="_blank" rel="noopener">${esc(r.title||r.no||"Open")} ↗</a>`:`<span class="t">${esc(r.title)}</span>`}${ed&&r.asset?`<button class="readbtn" data-readref="${i}" title="Read this attachment and fill in details" ${ui.scan&&ui.scan.status==="run"?"disabled":""}>Read</button>`:"<span></span>"}${r.asset?`<button class="readbtn dl" data-dlref="${i}" title="Download this file">Download</button>`:"<span></span>"}${ed?`<button class="x" data-delref="${i}" aria-label="Remove">×</button>`:"<span></span>"}</div>`}).join("")||`<p class="muted">No drawings or spec sheets linked yet.</p>`}</div>
@@ -2536,7 +2535,6 @@ function renderLayer(passive){
         </form>`:""}
       </section>
       ${isClient()?"":rfiSection(it,ed&&!!assets)}
-      ${inFurniture(it)?furSection(it,ed):finSection(it,ed)}
       <section class="sec"><header><h5>Specification</h5><span class="mono muted">${(it.specs||[]).length}</span></header>
         <div class="kv">${(it.specs||[]).map((s,i)=>`<div class="k">${esc(s.label)}</div><div>${s.asset?`<a href="/_blob/${esc(s.asset)}" data-viewspec="${it.id}:${i}">${esc(s.value)}</a> <button class="readbtn dl" data-dlspec="${i}" title="Download this file">Download</button>`:s.url?`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.value)} ↗</a>`:esc(s.value)}</div>${ed?`<button class="x" data-delspec="${i}" aria-label="Remove">×</button>`:"<span></span>"}`).join("")}</div>
         ${ed?`<form class="mini" data-form="spec"><input class="f" id="sl" name="label" placeholder="Attribute" required><input class="f" id="sv" name="value" placeholder="Value" required><button class="btn sm">Add</button></form>`:""}
@@ -2552,6 +2550,7 @@ function renderLayer(passive){
 
       ${(()=>{const g=it.sourceImage&&gallery.find(x=>x.asset===it.sourceImage);return g?`<section class="sec"><header><h5>Seen in</h5></header><button class="seen" data-img="${g.id}"><img alt="" src="${blobSrc(g.asset)}"><span><b>${esc(g.title||"Untitled view")}</b><br><span class="muted">${it.detected?"Detected from this view":"From this view"}</span></span></button></section>`:""})()}
       ${it.notes?`<section class="sec"><header><h5>Notes</h5></header><p class="notes">${esc(it.notes)}</p></section>`:""}
+      ${isClient()?"":hsSection(it,ed)}
     </div>
   </section>`;
   if(keepMV){const nm=L.querySelector("model-viewer.mvinline");if(nm&&nm.getAttribute("src")===keepMV.getAttribute("src")&&nm.getAttribute("ios-src")===keepMV.getAttribute("ios-src"))nm.replaceWith(keepMV)}

@@ -143,6 +143,20 @@ Your data lives on the Render disk and the app's code lives in GitHub. An update
 - Download a backup from `/api/export` before a big change.
 - Environment settings (password, API key) are changed in Render under **Environment**, not in GitHub. Changing one restarts the service.
 
+## Claude connector (/mcp)
+
+Sourcebook is also an MCP server, so Claude can read projects, pieces, quotations and the Sourcing library, look at photos and library images, add library images to a project and change pieces. Built the same way as gh3 core's connector (`mcp.js`).
+
+**Add it in Claude** (once per person): **Settings > Connectors > Add custom connector**, name `Sourcebook`, URL `https://sourcebook.onrender.com/mcp`, **Add**, then **Connect**. A Sourcebook page opens: sign in with your Sourcebook login (or leave the first box blank and use the studio password) and press **Allow Claude**. If you're already signed in to Sourcebook in that browser, it's one button.
+
+**Who can connect:** admins only. Agents, designers and clients are refused. Claude acts as the person who connected it, through the same rules as the screens, because every tool is a call to Sourcebook's own `/api` as that person. Claude's token works on `/mcp` only, never on `/api` directly.
+
+**What Claude can't do, whoever connects:** delete anything, manage people or passwords, send emails, send items to the agent, approve or feature library images, change catalogues, or download backups. Piece changes are limited to the fields listed in the `update_piece` tool.
+
+**Tools:** `whoami`, `list_projects`, `get_project`, `get_piece`, `list_catalogues`, `search_library`, `view_image`, `list_sourcing_requests` (read only), and `add_library_item`, `update_piece`.
+
+**Signing Claude out:** nothing is stored; tokens are signed with the server's own secret and last an hour, renewed for up to 30 days. Changing a person's password, **Sign out** on the People page, turning them off or moving them below admin stops their Claude at its next call. Changing `APP_PASSWORD` does the same for the studio owner. `CLAUDE_CONNECTOR=off` in Render turns the connector off for everyone.
+
 ## Settings (Render → Environment)
 
 | Setting | What it does |
@@ -150,6 +164,8 @@ Your data lives on the Render disk and the app's code lives in GitHub. An update
 | `APP_PASSWORD` | Studio owner password (sign in with email left blank). Leaving it empty with no people set up makes the site public. Don't. |
 | `ANTHROPIC_API_KEY` | Enables image detection and drawing reading. |
 | `ANTHROPIC_MODEL` | Claude model used for reading images and drawings. Default `claude-sonnet-5`. |
+| `CLAUDE_CONNECTOR` | `off` turns off the Claude connector (/mcp). On by default, admins only. |
+| `PUBLIC_URL` | The site's address if it isn't the Render one (e.g. a custom domain). Used in emails and by the Claude connector. |
 | `DATA_DIR` | Where data is stored. Must stay on the disk's mount path. |
 | `GOOGLE_SERVICE_ACCOUNT` | JSON key of a Google service account (paste the whole file, or it base64-encoded). With `DRIVE_CATALOGUE_FOLDER`, Sourcebook checks Google Drive for new catalogue PDFs every 15 minutes and offers them to admins in the Sourcing library. |
 | `DRIVE_CATALOGUE_FOLDER` | The catalogue folder (90 CHINA PRODUCTS): its Drive link or folder id. Share the folder with the service account's email as Viewer. Category comes from the subfolder name. |

@@ -283,7 +283,8 @@ function cleanFields(f) {
 // in the piece's refs, exactly as dropping it on that section in Sourcebook does.
 const MAX_FILE = 25 * 1024 * 1024, MAX_INLINE = 140 * 1024;
 const REF_KINDS = ["Drawing", "Spec sheet", "Shop dwg", "Sample", "Quote"];
-const FILE_TYPES = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" };
+const FILE_TYPES = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", dwg: "application/acad", dxf: "application/dxf" };
+const TYPE_LABEL = { "application/pdf": "PDF", "application/acad": "DWG", "application/dxf": "DXF" };
 const fileType = name => FILE_TYPES[String(name || "").toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]] || null;
 const sameRef = (r, s) => { const k = String(s).trim().toLowerCase(); return [r.no, r.title].some(v => v && String(v).trim().toLowerCase() === k); };
 function sniff(buf, type) {
@@ -292,15 +293,17 @@ function sniff(buf, type) {
     : type === "image/png" ? h[0] === 0x89 && h.subarray(1, 4).toString("latin1") === "PNG"
     : type === "image/jpeg" ? h[0] === 0xff && h[1] === 0xd8
     : type === "image/gif" ? h.subarray(0, 4).toString("latin1") === "GIF8"
-    : type === "image/webp" ? h.subarray(0, 4).toString("latin1") === "RIFF" && h.subarray(8, 12).toString("latin1") === "WEBP" : false;
-  if (!okay) throw new ToolError(`That file isn't a ${type === "application/pdf" ? "PDF" : type.split("/")[1].toUpperCase()}.`);
+    : type === "image/webp" ? h.subarray(0, 4).toString("latin1") === "RIFF" && h.subarray(8, 12).toString("latin1") === "WEBP"
+    : type === "application/acad" ? /^AC10\d\d$/.test(h.subarray(0, 6).toString("latin1"))
+    : type === "application/dxf" ? /^(\uFEFF)?\s*0\s*[\r\n]+\s*(SECTION|999)/.test(buf.subarray(0, 200).toString("latin1")) || buf.subarray(0, 18).toString("latin1") === "AutoCAD Binary DXF" : false;
+  if (!okay) throw new ToolError(`That file isn't a ${TYPE_LABEL[type] || type.split("/")[1].toUpperCase()}.`);
 }
 // What attach_file was asked to do, checked before any upload address is handed out.
 async function attachPlan(a, call) {
   const x = await findProject(call, a.project), it = await findPiece(call, x.id, a.piece);
   const fileName = String(a.fileName || "").trim().slice(0, 200), type = fileType(fileName);
-  if (!type) throw new ToolError("fileName must end in .pdf, .jpg, .png, .webp or .gif. Link other files (like .dwg) in Sourcebook instead.");
-  const kind = a.kind == null || a.kind === "" ? (type === "application/pdf" ? "Drawing" : "Spec sheet") : String(a.kind);
+  if (!type) throw new ToolError("fileName must end in .pdf, .dwg, .dxf, .jpg, .png, .webp or .gif.");
+  const kind = a.kind == null || a.kind === "" ? (/^image\//.test(type) ? "Spec sheet" : "Drawing") : String(a.kind);
   if (!REF_KINDS.includes(kind)) throw new ToolError(`kind must be one of ${REF_KINDS.join(", ")}`);
   const replace = a.replace == null || a.replace === "" ? null : String(a.replace).slice(0, 200);
   if (replace && !(it.refs || []).some(r => sameRef(r, replace))) throw new ToolError(`${it.code || "That piece"} has no attachment numbered or titled "${replace}". It has: ${(it.refs || []).map(r => [r.no, r.title].filter(Boolean).join(" · ")).join("; ") || "none"}`);
@@ -316,7 +319,9 @@ async function attach(call, plan, buf) {
   const refs = (it.refs || []).slice();
   let replaced = null;
   if (plan.r) {
-    const at = refs.findIndex(r => sameRef(r, plan.r));
+    // A sheet often has a PDF and a DWG under one number: swap the one of the same file type.
+    const hits = refs.map((r, i) => sameRef(r, plan.r) ? i : -1).filter(i => i >= 0);
+    const at = hits.find(i => refs[i].mime === plan.t) ?? hits[0] ?? -1;
     if (at < 0) throw new ToolError(`The attachment "${plan.r}" is no longer on ${it.code || "that piece"}.`);
     replaced = refs[at]; refs[at] = ref;
   } else refs.push(ref);
@@ -413,11 +418,11 @@ const TOOLS = [
       return { project: x.id, ...r, link: `${call.base}/p/${enc(x.id)}` };
     } },
   { name: "attach_file", title: "Attach a drawing or file to a piece", destructive: false,
-    description: "Add a PDF or image to a piece's \"Drawings & references\" section (on its product card), the same as dropping it there in Sourcebook. Read the piece with get_piece first and tell the person what you'll attach. "
+    description: "Add a PDF, CAD drawing (DWG, DXF) or image to a piece's \"Drawings & references\" section (on its product card), the same as dropping it there in Sourcebook. Read the piece with get_piece first and tell the person what you'll attach. "
       + "Small files (up to 140 KB) can be sent inline as base64 in data. Otherwise leave data out: the result gives a one-time uploadUrl (15 minutes) to PUT the file's bytes to, e.g. curl -T \"file.pdf\" \"<uploadUrl>\"; the file is attached when that upload finishes and its response says so. "
       + "replace swaps an existing attachment (matched by its number or title, e.g. an older revision) for the new file instead of adding another; the old file stays stored but leaves the list.",
-    properties: { project: projectArg, piece: pieceArg, fileName: str("File name with extension, e.g. \"BR-11 Leaded Glass Cartoon (Rev 2).pdf\". .pdf, .jpg, .png, .webp or .gif"),
-      kind: { type: "string", enum: REF_KINDS, description: "What it is. Default: Drawing for a PDF, Spec sheet for an image" },
+    properties: { project: projectArg, piece: pieceArg, fileName: str("File name with extension, e.g. \"BR-11 Leaded Glass Cartoon (Rev 2).pdf\". .pdf, .dwg, .dxf, .jpg, .png, .webp or .gif"),
+      kind: { type: "string", enum: REF_KINDS, description: "What it is. Default: Drawing for a PDF, DWG or DXF, Spec sheet for an image" },
       no: str("Sheet or reference number, e.g. \"BR-11\""), title: str("Title shown on the card; default is the file name without its extension"),
       replace: str("Number or title of an existing attachment on this piece to replace"),
       data: str("The file as base64, only for files up to 140 KB") },

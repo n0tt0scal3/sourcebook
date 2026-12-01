@@ -17,7 +17,7 @@ const crypto = require("crypto");
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const VERSION = "0.1.0";
 const PREFIX = "sbmcp";
-const TTL = { client: 10 * 365 * 24 * 3600, state: 15 * 60, code: 5 * 60, access: 60 * 60, refresh: 30 * 24 * 3600 };
+const TTL = { client: 10 * 365 * 24 * 3600, state: 15 * 60, code: 5 * 60, access: 60 * 60, refresh: 30 * 24 * 3600, upload: 15 * 60 };
 const CLAUDE_REDIRECTS = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
 const STAGES = ["Concept", "Specified", "Approved", "Ordered", "Delivered"];
 const TYPE_NAMES = { S: "Sofas", L: "Lounge chairs", C: "Dining chairs", T: "Stools & bar stools", B: "Benches & ottomans", K: "Coffee & side tables", D: "Dining tables", E: "Desks & consoles", G: "Storage & TV units", R: "Beds & nightstands", 1: "Office", H: "Lighting", P: "Plumbing fixtures", X: "Vanities", Z: "Mirrors", M: "Millwork", I: "Doors", N: "Stone", J: "Flooring", W: "Wall panelling & wood", Q: "Partition systems", V: "Glass products", Y: "Signage", A: "Decor & accessories", O: "Other", U: "Not sorted yet" };
@@ -67,7 +67,8 @@ module.exports = function claudeConnector(ctx) {
 
   return async function handle(req, res, p) {
     const isOauth = p.startsWith("/oauth/") || p.startsWith("/.well-known/oauth-");
-    if (p !== "/mcp" && !isOauth) return false;
+    const isUpload = p.startsWith("/mcp/upload/");
+    if (p !== "/mcp" && !isOauth && !isUpload) return false;
     if (off) { json(res, 404, { error: "The Claude connector is turned off on this server (CLAUDE_CONNECTOR)." }); return true; }
     const B = base(req);
     const protectedResource = { resource: `${B}/mcp`, authorization_servers: [B], bearer_methods_supported: ["header"], scopes_supported: ["sourcebook"], resource_name: "Sourcebook" };
@@ -147,6 +148,25 @@ module.exports = function claudeConnector(ctx) {
       return true;
     }
 
+    // A file for attach_file, sent to the one-time address the tool gave out. The address itself is the permission:
+    // it names the person, project, piece and file type, expires after 15 minutes and works once.
+    if (isUpload) {
+      if (req.method !== "PUT" && req.method !== "POST") { json(res, 405, { error: "Use PUT" }, { Allow: "PUT, POST" }); return true; }
+      if (req.headers.origin) { json(res, 403, { error: "Origin not allowed" }); return true; }
+      const t = read("upload", p.slice("/mcp/upload/".length));
+      forget();
+      if (!t || used.has(t.n)) { json(res, 410, { error: "This upload address is unknown, used or expired. Ask attach_file for a new one." }); return true; }
+      const me = holder(t);
+      if (!me) { json(res, 401, { error: "Only an admin can attach files through Claude. Connect Sourcebook again." }); return true; }
+      let buf;
+      try { buf = await ctx.readBody(req, MAX_FILE); } catch (_) { json(res, 413, { error: `That file is over ${MAX_FILE / 1048576} MB.` }); return true; }
+      used.set(t.n, t.exp);
+      const call = caller(ctx, me, req); call.base = B;
+      try { json(res, 200, await attach(call, t.a, buf)); }
+      catch (e) { used.delete(t.n); json(res, e instanceof ToolError ? 400 : 500, { error: e instanceof ToolError ? e.message : "Sourcebook couldn't attach it: " + e.message }); }
+      return true;
+    }
+
     if (p === "/mcp") {
       // A web page must not reach the connector through someone's browser.
       const origin = req.headers.origin;
@@ -158,6 +178,7 @@ module.exports = function claudeConnector(ctx) {
       let body;
       try { body = JSON.parse((await ctx.readBody(req, 200 * 1024)).toString("utf8")); } catch (_) { json(res, 400, rpcError(null, -32700, "Parse error")); return true; }
       const call = caller(ctx, me, req); call.base = B;
+      call.uploadUrl = a => `${B}/mcp/upload/${sign("upload", { u: me.id, v: verOf(me), a })}`;
       const one = m => handleOne(m, call);
       if (Array.isArray(body)) { const out = (await Promise.all(body.map(one))).filter(Boolean); if (out.length) json(res, 200, out); else { res.writeHead(202); res.end(); } return true; }
       if (!body || typeof body !== "object") { json(res, 400, rpcError(null, -32700, "Parse error")); return true; }
@@ -174,8 +195,10 @@ module.exports = function claudeConnector(ctx) {
 function caller(ctx, me, req) {
   const port = req.socket.localPort || ctx.port;
   const cookie = `sb_session=${ctx.tokenFor(me)}`;
+  // body: JSON, or { buf, type } to send a file as it is.
   const call = async (method, path, body, raw) => {
-    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { Cookie: cookie, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const file = body && Buffer.isBuffer(body.buf);
+    const r = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers: { Cookie: cookie, ...(body !== undefined ? { "Content-Type": file ? body.type : "application/json" } : {}) }, ...(body !== undefined ? { body: file ? body.buf : JSON.stringify(body) } : {}) });
     if (raw) return { status: r.status, type: r.headers.get("content-type") || "", buf: Buffer.from(await r.arrayBuffer()) };
     const text = await r.text(); let data = text; try { data = JSON.parse(text); } catch (_) {}
     return { status: r.status, data };
@@ -254,6 +277,52 @@ function cleanFields(f) {
   if (bad.length) throw new ToolError(`Claude can't change ${bad.join(", ")}. Fields it can change: ${Object.keys(PIECE_FIELDS).join(", ")}`);
   if (!Object.keys(out).length) throw new ToolError("Nothing to change.");
   return out;
+}
+
+// Attachments on a piece ("Drawings & references" on its card): the file is stored like any upload (/api/assets) and listed
+// in the piece's refs, exactly as dropping it on that section in Sourcebook does.
+const MAX_FILE = 25 * 1024 * 1024, MAX_INLINE = 140 * 1024;
+const REF_KINDS = ["Drawing", "Spec sheet", "Shop dwg", "Sample", "Quote"];
+const FILE_TYPES = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif" };
+const fileType = name => FILE_TYPES[String(name || "").toLowerCase().match(/\.([a-z0-9]+)$/)?.[1]] || null;
+const sameRef = (r, s) => { const k = String(s).trim().toLowerCase(); return [r.no, r.title].some(v => v && String(v).trim().toLowerCase() === k); };
+function sniff(buf, type) {
+  const h = buf.subarray(0, 12);
+  const okay = type === "application/pdf" ? h.subarray(0, 5).toString("latin1") === "%PDF-"
+    : type === "image/png" ? h[0] === 0x89 && h.subarray(1, 4).toString("latin1") === "PNG"
+    : type === "image/jpeg" ? h[0] === 0xff && h[1] === 0xd8
+    : type === "image/gif" ? h.subarray(0, 4).toString("latin1") === "GIF8"
+    : type === "image/webp" ? h.subarray(0, 4).toString("latin1") === "RIFF" && h.subarray(8, 12).toString("latin1") === "WEBP" : false;
+  if (!okay) throw new ToolError(`That file isn't a ${type === "application/pdf" ? "PDF" : type.split("/")[1].toUpperCase()}.`);
+}
+// What attach_file was asked to do, checked before any upload address is handed out.
+async function attachPlan(a, call) {
+  const x = await findProject(call, a.project), it = await findPiece(call, x.id, a.piece);
+  const fileName = String(a.fileName || "").trim().slice(0, 200), type = fileType(fileName);
+  if (!type) throw new ToolError("fileName must end in .pdf, .jpg, .png, .webp or .gif. Link other files (like .dwg) in Sourcebook instead.");
+  const kind = a.kind == null || a.kind === "" ? (type === "application/pdf" ? "Drawing" : "Spec sheet") : String(a.kind);
+  if (!REF_KINDS.includes(kind)) throw new ToolError(`kind must be one of ${REF_KINDS.join(", ")}`);
+  const replace = a.replace == null || a.replace === "" ? null : String(a.replace).slice(0, 200);
+  if (replace && !(it.refs || []).some(r => sameRef(r, replace))) throw new ToolError(`${it.code || "That piece"} has no attachment numbered or titled "${replace}". It has: ${(it.refs || []).map(r => [r.no, r.title].filter(Boolean).join(" · ")).join("; ") || "none"}`);
+  return { p: x.id, i: it.id, f: fileName, t: type, k: kind, no: String(a.no || "").trim().slice(0, 80), ti: (String(a.title || "").trim() || fileName.replace(/\.[a-z0-9]+$/i, "")).slice(0, 200), ...(replace ? { r: replace } : {}) };
+}
+// Store the file and list it on the piece. Read the piece again just before writing, so nothing added meanwhile is lost.
+async function attach(call, plan, buf) {
+  if (!buf.length) throw new ToolError("The file is empty.");
+  sniff(buf, plan.t);
+  const up = ok(await call("POST", "/api/assets", { buf, type: plan.t }));
+  const it = await findPiece(call, plan.p, plan.i);
+  const ref = { kind: plan.k, no: plan.no, title: plan.ti, url: null, asset: up.id, mime: plan.t };
+  const refs = (it.refs || []).slice();
+  let replaced = null;
+  if (plan.r) {
+    const at = refs.findIndex(r => sameRef(r, plan.r));
+    if (at < 0) throw new ToolError(`The attachment "${plan.r}" is no longer on ${it.code || "that piece"}.`);
+    replaced = refs[at]; refs[at] = ref;
+  } else refs.push(ref);
+  ok(await call("POST", "/api/db/update", { path: `projects/${plan.p}/items/${plan.i}`, data: { refs } }));
+  return { project: plan.p, piece: it.code || it.id, attached: { ...ref, sizeBytes: up.sizeBytes, url: `${call.base || ""}${up.url}` },
+    ...(replaced ? { replaced: { kind: replaced.kind, no: replaced.no, title: replaced.title } } : {}), attachments: refs.length, link: `${call.base || ""}/p/${enc(plan.p)}` };
 }
 
 const TOOLS = [
@@ -343,6 +412,27 @@ const TOOLS = [
       const r = ok(await call("POST", "/api/library/add", { project: x.id, file: String(a.file), ...(a.again === true ? { again: true } : {}) }));
       return { project: x.id, ...r, link: `${call.base}/p/${enc(x.id)}` };
     } },
+  { name: "attach_file", title: "Attach a drawing or file to a piece", destructive: false,
+    description: "Add a PDF or image to a piece's \"Drawings & references\" section (on its product card), the same as dropping it there in Sourcebook. Read the piece with get_piece first and tell the person what you'll attach. "
+      + "Small files (up to 140 KB) can be sent inline as base64 in data. Otherwise leave data out: the result gives a one-time uploadUrl (15 minutes) to PUT the file's bytes to, e.g. curl -T \"file.pdf\" \"<uploadUrl>\"; the file is attached when that upload finishes and its response says so. "
+      + "replace swaps an existing attachment (matched by its number or title, e.g. an older revision) for the new file instead of adding another; the old file stays stored but leaves the list.",
+    properties: { project: projectArg, piece: pieceArg, fileName: str("File name with extension, e.g. \"BR-11 Leaded Glass Cartoon (Rev 2).pdf\". .pdf, .jpg, .png, .webp or .gif"),
+      kind: { type: "string", enum: REF_KINDS, description: "What it is. Default: Drawing for a PDF, Spec sheet for an image" },
+      no: str("Sheet or reference number, e.g. \"BR-11\""), title: str("Title shown on the card; default is the file name without its extension"),
+      replace: str("Number or title of an existing attachment on this piece to replace"),
+      data: str("The file as base64, only for files up to 140 KB") },
+    required: ["project", "piece", "fileName"],
+    run: async (a, call) => {
+      const plan = await attachPlan(a, call);
+      if (a.data != null && a.data !== "") {
+        const buf = Buffer.from(String(a.data).replace(/^data:[^,]*,/, ""), "base64");
+        if (buf.length > MAX_INLINE) throw new ToolError("That file is too big to send inline. Leave data out and upload it to the uploadUrl instead.");
+        return attach(call, plan, buf);
+      }
+      return { project: plan.p, piece: a.piece, fileName: plan.f, contentType: plan.t, kind: plan.k, no: plan.no, title: plan.ti, ...(plan.r ? { replaces: plan.r } : {}),
+        uploadUrl: call.uploadUrl(plan), method: "PUT", expiresInMinutes: TTL.upload / 60, maxMB: MAX_FILE / 1048576,
+        next: `Send the file's bytes to uploadUrl, e.g. curl -sS -T "${plan.f.replace(/"/g, "")}" "<uploadUrl>". It's attached when that returns 200. Nothing is attached until then.` };
+    } },
   { name: "update_piece", title: "Change a piece", destructive: false,
     description: `Change fields on one piece. Read it with get_piece first and tell the person what you'll change. Allowed fields: ${Object.keys(PIECE_FIELDS).join(", ")}. A null value clears a field.`,
     properties: { project: projectArg, piece: pieceArg, fields: { type: "object", description: "Fields to change, e.g. {\"qty\": 4, \"status\": \"Specified\"}", properties: PIECE_FIELDS, additionalProperties: false } }, required: ["project", "piece", "fields"],
@@ -429,7 +519,7 @@ html[lang=en] [data-zh],html[lang=zh-CN] [data-en]{display:none}</style>
 <script>try{if(localStorage.getItem("sb_lang")==="zh")document.documentElement.lang="zh-CN"}catch(_){}</script></head>
 <body><main><div class="top"><div class="e">${L("Sourcebook · Claude", "选材手册 · Claude")}</div><div class="lt"><button type="button" data-l="en">EN</button><button type="button" data-l="zh">中文</button></div></div>
 <h1>${L("Connect Claude", "连接 Claude")}</h1>
-<p class="lead">${L("Claude will be able to read your projects and the Sourcing library, add library images to projects and change pieces, as you. It can't delete anything, manage people or send emails.", "Claude 将以您的身份读取项目和选材库、把选材库图片加入项目并修改物品。它不能删除任何内容、管理人员或发送邮件。")}</p>
+<p class="lead">${L("Claude will be able to read your projects and the Sourcing library, add library images to projects, attach drawings to pieces and change pieces, as you. It can't delete anything, manage people or send emails.", "Claude 将以您的身份读取项目和选材库、把选材库图片加入项目、为物品附加图纸并修改物品。它不能删除任何内容、管理人员或发送邮件。")}</p>
 ${E ? `<p class="err">${L(E[0], E[1])}</p>` : ""}${form}</main>
 <script>const sync=()=>document.querySelectorAll("[data-l]").forEach(b=>b.setAttribute("aria-pressed",String((document.documentElement.lang==="zh-CN")===(b.dataset.l==="zh"))));sync();
 document.querySelectorAll("[data-l]").forEach(b=>b.onclick=()=>{const zh=b.dataset.l==="zh";document.documentElement.lang=zh?"zh-CN":"en";try{localStorage.setItem("sb_lang",zh?"zh":"en")}catch(_){}sync()});</script></body></html>`;

@@ -127,7 +127,8 @@ const MAX_UPLOAD = 25 * 1024 * 1024;
 const MAX_MODEL = 100 * 1024 * 1024; // 3D models (GLB, USDZ)
 const MODEL_TYPES = new Set(["model/gltf-binary", "model/vnd.usdz+zip"]);
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml", "application/pdf",
-  "video/mp4", "video/webm", "text/csv", "text/plain", "text/markdown", "application/json", "model/gltf-binary", "model/vnd.usdz+zip"]);
+  "video/mp4", "video/webm", "text/csv", "text/plain", "text/markdown", "application/json", "model/gltf-binary", "model/vnd.usdz+zip",
+  "application/acad", "application/dxf"]); // CAD drawings (DWG, DXF) attached to a piece; downloaded, not previewed
 
 fs.mkdirSync(BLOB_DIR, { recursive: true });
 fs.mkdirSync(LIB_FULL_DIR, { recursive: true });
@@ -1748,7 +1749,7 @@ Reply with JSON only: {"matches":[{"s":1,"c":5,"score":82}]}  (s = sheet number,
     if (p === "/api/assets" && req.method === "POST") {
       if (isClient) return deny("Clients can't upload files.");
       const type = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
-      if (!ALLOWED_TYPES.has(type)) return send(res, 415, { code: "unsupported_type", message: "Use a PDF, JPG, PNG, WebP, GLB or USDZ file." });
+      if (!ALLOWED_TYPES.has(type)) return send(res, 415, { code: "unsupported_type", message: "Use a PDF, JPG, PNG, WebP, DWG, DXF, GLB or USDZ file." });
       // Stream to disk so large models don't sit in memory.
       const limit = MODEL_TYPES.has(type) ? MAX_MODEL : MAX_UPLOAD;
       const id = crypto.randomBytes(16).toString("hex"), file = path.join(BLOB_DIR, id), tmp = file + ".part";

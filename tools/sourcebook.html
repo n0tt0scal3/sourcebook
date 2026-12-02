@@ -767,7 +767,9 @@ select option,select optgroup{background-color:var(--paper);color:var(--ink)}
 
 <script>
 (function(){
-const STAGES=["Concept","Specified","Approved","Ordered","Delivered"];
+// Stored value "Delivered" is shown as Shop Drawing Review and comes before Ordered.
+const STAGES=["Concept","Specified","Approved","Delivered","Ordered"];
+const ORDERED=STAGES.indexOf("Ordered");
 // Stored status values stay the same; these are the names people see.
 const STAGE_LABEL={Concept:"Under Review",Specified:"For Pricing",Approved:"Approved",Ordered:"Ordered",Delivered:"Shop Drawing Review"};
 const stg=v=>STAGE_LABEL[v]||v||"";
@@ -1849,7 +1851,7 @@ async function loadSummaries(){
       const uc=it=>it.priceBase==="CNY"&&it.unitCostCNY!=null&&it.unitCostCNY!==""?Number(it.unitCostCNY)/fxr:it.unitCost==null||it.unitCost===""?null:Number(it.unitCost);
       const total=quoteTotals(its.map(it=>({...it,unitCost:uc(it),priceBase:"CAD"})),main).total;
       const stages=Object.fromEntries(STAGES.map(s=>[s,its.filter(i=>i.status===s).length]));
-      let overdue=0,soon=0;its.forEach(it=>{if(STAGES.indexOf(it.status)>=3)return;const ob=orderBy(it);if(!ob)return;const d=Math.round((ob-today)/DAY);if(d<0)overdue++;else if(d<=21)soon++});
+      let overdue=0,soon=0;its.forEach(it=>{if(STAGES.indexOf(it.status)>=ORDERED)return;const ob=orderBy(it);if(!ob)return;const d=Math.round((ob-today)/DAY);if(d<0)overdue++;else if(d<=21)soon++});
       const cover=ims.slice().sort((a,b)=>(a.order??0)-(b.order??0))[0]?.asset||its.find(i=>i.photo)?.photo||null;
       const thumbs=its.filter(i=>i.photo&&i.photo!==cover).slice(0,2).map(i=>i.photo);
       const created=[r.created,...its.map(i=>i.created)].filter(Boolean).sort().pop();
@@ -1872,7 +1874,7 @@ function projectsView(){
   const cols=["var(--muted)","var(--accent)","var(--ok)","var(--warn)","var(--ink)"];const ed=canWrite&&!preview;
   return`<section class="psum">
       <div><span class="eyebrow">Active projects</span><b>${act.length}</b></div>
-      <div><span class="eyebrow">Pieces in sourcing</span><b>${S(p=>p.n-p.stages.Delivered)}</b></div>
+      <div><span class="eyebrow">Pieces in sourcing</span><b>${S(p=>p.n-p.stages.Ordered)}</b></div>
       <div><span class="eyebrow">Orders overdue</span><b class="${S(p=>p.overdue)?"crit":""}">${S(p=>p.overdue)}</b></div>
       <div><span class="eyebrow">Due in 3 weeks</span><b>${S(p=>p.soon)}</b></div>
       <div><span class="eyebrow">Quoted value</span><b>${money(S(p=>p.cad))||"$0"}</b><small class="mono">¥${Math.round(S(p=>p.cny)).toLocaleString(lang==="zh"?"zh-CN":"en-CA")} · across all projects</small></div></section>
@@ -2272,7 +2274,7 @@ function fmtD(d,long){if(!d)return"—";return d.toLocaleDateString(lang==="zh"?
 function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
 function orderBy(it){const n=parseD(it.needBy);if(!n)return null;return new Date(n.getTime()-(Number(it.leadWeeks)||0)*7*DAY)}
 function urgency(it){
-  const si=STAGES.indexOf(it.status);if(si>=3)return null;
+  const si=STAGES.indexOf(it.status);if(si>=ORDERED)return null;
   const ob=orderBy(it);if(!ob)return null;const days=Math.round((ob-today())/DAY);
   if(days<0)return{cls:"crit",label:"Order overdue "+(-days)+"d"};
   if(days<=21)return{cls:"warn",label:"Order in "+days+"d"};
@@ -2401,10 +2403,10 @@ function schedule(){
   const groupOf={date:it=>{const ob=orderBy(it);return ob?ob.toLocaleDateString(lang==="zh"?"zh-CN":"en-CA",{month:"long",year:"numeric"}):"No site date"},
     category:it=>it.category||"No category",supplier:it=>it.supplier||"No supplier",status:it=>stg(it.status)||"No status",code:()=>""}[sortBy];
   const list=filtered().slice().sort(cmp),dup=canDup();
-  const open=list.filter(i=>STAGES.indexOf(i.status)<3);
+  const open=list.filter(i=>STAGES.indexOf(i.status)<ORDERED);
   const overdue=open.filter(i=>{const o=orderBy(i);return o&&o<today()}).length;
   const soon=open.filter(i=>{const o=orderBy(i);return o&&o>=today()&&o-today()<=30*DAY}).length;
-  const placed=list.filter(i=>STAGES.indexOf(i.status)>=3).length;
+  const placed=list.filter(i=>STAGES.indexOf(i.status)>=ORDERED).length;
   let month="";
   const rows=list.map(it=>{const ob=orderBy(it);const m=groupOf(it);const u=urgency(it);
     const head=m&&m!==month?(month=m,`<tr class="month"><td colspan="${dup?10:9}">${esc(m)}</td></tr>`):"";

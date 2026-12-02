@@ -237,7 +237,8 @@ function mergeDeep(target, patch) {
 function stripUndefined(o) { return JSON.parse(JSON.stringify(o)); }
 
 /* ---------------- projects ---------------- */
-const STAGES = ["Concept", "Specified", "Approved", "Ordered", "Delivered"];
+// "Delivered" is shown as Shop Drawing Review and comes before Ordered.
+const STAGES = ["Concept", "Specified", "Approved", "Delivered", "Ordered"];
 function projectSummaries() {
   const ids = Object.keys(store).filter(k => /^projects\/[^/]+$/.test(k)).map(k => k.split("/")[1]);
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -263,7 +264,7 @@ function projectSummaries() {
     const stages = Object.fromEntries(STAGES.map(st => [st, items.filter(i => i.status === st).length]));
     let overdue = 0, dueSoon = 0;
     items.forEach(it => {
-      if (STAGES.indexOf(it.status) >= 3 || !it.needBy) return;
+      if (STAGES.indexOf(it.status) >= STAGES.indexOf("Ordered") || !it.needBy) return;
       const [y, m, d] = String(it.needBy).split("-").map(Number); if (!y) return;
       const ob = new Date(y, m - 1, d - (Number(it.leadWeeks) || 0) * 7);
       const days = Math.round((ob - today) / 864e5);

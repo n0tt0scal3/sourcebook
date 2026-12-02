@@ -758,6 +758,22 @@ async function askClaude({ input, images = [], modelTier = "default" }) {
   return { text, truncated: j.stop_reason === "max_tokens", modelTierApplied: modelTier };
 }
 
+/* ---------------- catalogue page text in English ---------------- */
+const TEXT_EN_FILE = path.join(DATA_DIR, "lib-text-en.json");
+let textEn = null; const textEnBusy = new Map();
+async function textEnCache() { if (!textEn) { try { textEn = JSON.parse(await fsp.readFile(TEXT_EN_FILE, "utf8")); } catch (_) { textEn = {}; } } return textEn; }
+function translatePage(key, text) {
+  if (textEnBusy.has(key)) return textEnBusy.get(key);
+  const job = askClaude({ modelTier: "quick", input: `Translate this text from a page of a Chinese furniture and interiors supplier catalogue into plain English. Keep product codes, sizes, numbers and units exactly as written (sizes like 130*70*75 stay as they are). Where the text is already English, keep it and tidy the spacing. Join words that the PDF split with spaces. Reply with only the English text, nothing else.\n\n${text.slice(0, 3000)}` })
+    .then(async r => {
+      const en = r.text.trim(); const c = await textEnCache(); c[key] = en;
+      const tmp = TEXT_EN_FILE + ".tmp"; await fsp.writeFile(tmp, JSON.stringify(c)); await fsp.rename(tmp, TEXT_EN_FILE);
+      return en;
+    })
+    .finally(() => textEnBusy.delete(key));
+  textEnBusy.set(key, job); return job;
+}
+
 /* ---------------- background jobs ---------------- */
 const API_URL = process.env.ANTHROPIC_API_URL || "https://api.anthropic.com/v1/messages";
 function parseJSON(text) {
@@ -1310,6 +1326,17 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { clients });
     }
     // Favourites: each person's own starred library images, in libraryfav/<user id> = { f: [file names] }.
+    // English for a catalogue page's text: translated once per page with Claude, then kept on disk.
+    if (p === "/api/library/text-en" && req.method === "GET") {
+      const idx = await libIndex(), it = idx.byFile.get(String(url.searchParams.get("file") || ""));
+      if (!it || libHiddenFor(me, it[1])) return send(res, 404, { code: "not_found" });
+      const text = String(it[4] || "").trim(), key = it[1] + "|" + it[2];
+      if (!text || !/[\u3400-\u9fff]/.test(text)) return send(res, 200, { en: text });
+      const cache = await textEnCache();
+      if (cache[key]) return send(res, 200, { en: cache[key] });
+      try { return send(res, 200, { en: await translatePage(key, text) }); }
+      catch (e) { return send(res, e.status || 502, { code: e.code || "upstream_error", message: e.message }); }
+    }
     if (p === "/api/library/fav") {
       const dp = "libraryfav/" + me.id;
       if (req.method === "GET") return send(res, 200, { files: store[dp]?.data?.f || [] });

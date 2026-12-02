@@ -786,7 +786,10 @@ select option,select optgroup{background-color:var(--paper);color:var(--ink)}
 <script>
 (function(){
 const STAGES=["Concept","Specified","Approved","Ordered","Delivered"];
-const STAGE_NOTE={Concept:"Design intent",Specified:"Spec + drawings",Approved:"Client sign-off",Ordered:"PO placed",Delivered:"On site"};
+// Stored status values stay the same; these are the names people see.
+const STAGE_LABEL={Concept:"Under Review",Specified:"For Pricing",Approved:"Approved",Ordered:"Ordered",Delivered:"Shop Drawing Review"};
+const stg=v=>STAGE_LABEL[v]||v||"";
+const STAGE_NOTE={Concept:"Being reviewed",Specified:"Awaiting prices",Approved:"Client sign-off",Ordered:"PO placed",Delivered:"Shop drawings"};
 const MATERIALS=["stone","wood","metal","textile","terrazzo","plaster","glass","tile"];
 const CATS=["Finishes","Stone","Millwork","Lighting","Hardware","Plumbing","Textiles","Furniture","Tile","Glazing"];
 const DAY=86400000;
@@ -1899,7 +1902,7 @@ function projectsView(){
             ${p.id===cur?`<span class="pbadge now">Open now</span>`:p.archived?`<span class="pbadge arch">Archived</span>`:p.overdue?`<span class="pbadge">${p.overdue} overdue</span>`:p.soon?`<span class="pbadge soon">${p.soon} due soon</span>`:""}</span>
           <span class="pphase">${esc(p.phase||"")}</span><span class="pname">${esc(p.name)}</span><span class="pwhere">${esc([p.client,p.location].filter(Boolean).join(" · "))}</span>
           <span class="pstage">${p.n?STAGES.map((s,i)=>p.stages[s]?`<i style="width:${p.stages[s]/p.n*100}%;background:${cols[i]}"></i>`:"").join(""):""}</span>
-          <span class="plegend">${STAGES.map((s,i)=>p.stages[s]?`<span style="--c:${cols[i]}">${s} ${p.stages[s]}</span>`:"").join("")}</span>
+          <span class="plegend">${STAGES.map((s,i)=>p.stages[s]?`<span style="--c:${cols[i]}">${stg(s)} ${p.stages[s]}</span>`:"").join("")}</span>
           <span class="pmeta"><span><b>${p.n}</b><span>pieces</span></span><span><b>${p.drawings}</b><span>drawings</span></span><span><b>${money(p.cad)||"$0"}</b><span>quoted (CAD)</span></span></span>
         </button>
         ${ed?`<button class="pmore" data-pmenu="${p.id}" aria-label="Project options" aria-expanded="${menu}">⋯</button>`:""}
@@ -2116,7 +2119,7 @@ function pieceRows(it){
     ["Manufacturer / supplier",it.supplier],["Product / collection",it.product],["Model / item code",it.modelCode],["Material category",it.materialCategory],
     ["Colour / finish name",it.finishName],["Application",it.application],["Dimensions",it.dims],["Frame / base finish",it.frameFinish],["Upholstery",it.upholstery],
     ["Lead time",it.leadWeeks?it.leadWeeks+" weeks":""],["Required on site",it.needBy?fmtD(parseD(it.needBy),true):""],["Order by",ob?fmtD(ob,true):""],
-    ["Unit price",[money(cad,"CAD"),isClient()?"":money(cny,"CNY")].filter(Boolean).join(" · ")],["Extended",cad!=null&&isFinite(q)&&q?[money(cad*q,"CAD"),isClient()?"":money(cny*q,"CNY")].filter(Boolean).join(" · "):""],["Status",it.status]]
+    ["Unit price",[money(cad,"CAD"),isClient()?"":money(cny,"CNY")].filter(Boolean).join(" · ")],["Extended",cad!=null&&isFinite(q)&&q?[money(cad*q,"CAD"),isClient()?"":money(cny*q,"CNY")].filter(Boolean).join(" · "):""],["Status",stg(it.status)]]
     .filter(([,v])=>v!=null&&String(v).trim()!=="");
 }
 const loadImg=src=>new Promise(r=>{const im=new Image();im.onload=()=>r(im);im.onerror=()=>r(null);im.src=src;setTimeout(()=>r(null),12000)});
@@ -2332,7 +2335,7 @@ function render(){try{document.title=(project.name&&project.name!=="Untitled pro
   </header>
   ${preview?`<div class="notice">Showing example pieces because the server couldn't be reached. Check your connection and reload.</div>`:""}
   <nav class="stages" aria-label="Filter by stage">
-    ${STAGES.map(s=>`<button class="stage" data-stage="${s}" aria-pressed="${ui.stage===s}"><span class="eyebrow">${s}</span><b>${counts[s]}</b><span>${STAGE_NOTE[s]}</span></button>`).join("")}
+    ${STAGES.map(s=>`<button class="stage" data-stage="${s}" aria-pressed="${ui.stage===s}"><span class="eyebrow">${stg(s)}</span><b>${counts[s]}</b><span>${STAGE_NOTE[s]}</span></button>`).join("")}
   </nav>
   <div class="bar">
     <div class="tabs" role="tablist">
@@ -2399,7 +2402,7 @@ function lookbook(){
     <button class="card ${p}${ui.flash===it.id?" dupflash":""}" data-open="${it.id}">
       <div class="plate ${fitOf(it)==="contain"?"fitwhole":""}"><img alt="" src="${imgFor(it,size==="l"||p==="feature"?760:size==="s"?360:520)}" loading="lazy"><span class="tag mono">${esc(it.code||"")}</span>${hasModel(it)?`<span class="b3d mono" title="3D model">3D</span>`:""}${clip(it,"onplate")}${u?`<span class="late mono">${u.label}</span>`:""}${newsOf(it)?`<span class="newtag">${newsOf(it).isNew?"New":"Updated"}</span>`:""}${tileDup(it)}${tileDel(it)}</div>
       <div class="cap"><h3>${esc(it.name)}</h3><span class="q">${esc(qtyStr(it))}</span>
-      <div class="sub"><span><i class="dot s-${esc(it.status)}"></i>${esc(it.status)}</span><span>${esc(it.category||"")}</span>${it.supplier?`<span>${esc(it.supplier)}</span>`:""}${reviewChip(it)}${(()=>{const n=commentsFor(it.id).length;return n?`<span class="ccount">${n} comment${n===1?"":"s"}</span>`:""})()}</div></div>
+      <div class="sub"><span><i class="dot s-${esc(it.status)}"></i>${esc(stg(it.status))}</span><span>${esc(it.category||"")}</span>${it.supplier?`<span>${esc(it.supplier)}</span>`:""}${reviewChip(it)}${(()=>{const n=commentsFor(it.id).length;return n?`<span class="ccount">${n} comment${n===1?"":"s"}</span>`:""})()}</div></div>
     </button>`}).join("")}${addTile}</div>`;
 }
 const SCHED_SORTS=[["date","Order-by date"],["category","Category"],["code","Code"],["supplier","Supplier"],["status","Status"]];
@@ -2414,7 +2417,7 @@ function schedule(){
     supplier:(a,b)=>txt(a.supplier,b.supplier)||byDate(a,b),
     status:(a,b)=>STAGES.indexOf(a.status)-STAGES.indexOf(b.status)||byDate(a,b)}[sortBy];
   const groupOf={date:it=>{const ob=orderBy(it);return ob?ob.toLocaleDateString(lang==="zh"?"zh-CN":"en-CA",{month:"long",year:"numeric"}):"No site date"},
-    category:it=>it.category||"No category",supplier:it=>it.supplier||"No supplier",status:it=>it.status||"No status",code:()=>""}[sortBy];
+    category:it=>it.category||"No category",supplier:it=>it.supplier||"No supplier",status:it=>stg(it.status)||"No status",code:()=>""}[sortBy];
   const list=filtered().slice().sort(cmp),dup=canDup();
   const open=list.filter(i=>STAGES.indexOf(i.status)<3);
   const overdue=open.filter(i=>{const o=orderBy(i);return o&&o<today()}).length;
@@ -2432,7 +2435,7 @@ function schedule(){
       <td class="${hot(it,"supplier")}">${esc(it.supplier||"—")}</td>
       <td class="n mono${hot(it,"leadWeeks")}">${it.leadWeeks?esc(it.leadWeeks)+" wk":"—"}</td>
       <td class="mono${hot(it,"needBy")}">${fmtD(parseD(it.needBy))}</td>
-      <td class="${hot(it,"status")}">${u?`<span class="pill ${u.cls}">${u.label}</span>`:`<span><i class="dot s-${esc(it.status)}"></i>${esc(it.status)}</span>`}</td>${dup?`<td class="dupcell">${rowDup(it)}</td>`:""}
+      <td class="${hot(it,"status")}">${u?`<span class="pill ${u.cls}">${u.label}</span>`:`<span><i class="dot s-${esc(it.status)}"></i>${esc(stg(it.status))}</span>`}</td>${dup?`<td class="dupcell">${rowDup(it)}</td>`:""}
     </tr>`}).join("");
   return`
   <div class="sum">
@@ -2532,7 +2535,7 @@ function renderLayer(passive){
       ${(()=>{const n=newsOf(it);if(!n)return"";const f=chgFields(n);return`<div class="newsline"><span><b>●</b> ${n.isNew?"New from "+newsFrom():"Updated by "+newsFrom()}${n.by?" ("+esc(n.by)+")":""} · ${fmtD(new Date(n.at),true)}</span>${!n.isNew&&f.length?`<span>${f.map(esc).join(", ")}</span>`:""}<button class="seenbtn" data-seen="${it.id}">✓ Mark seen</button></div>`})()}
       ${it.description?`<p class="lede">${esc(it.description)}</p>`:""}
       ${libLine(it)}
-      <div class="steps">${STAGES.map((s,i)=>`<button class="step ${i<si?"done":""} ${i===si?"cur":""}" data-status="${s}" ${ed?"":"disabled"}>${s}</button>`).join("")}</div>
+      <div class="steps">${STAGES.map((s,i)=>`<button class="step ${i<si?"done":""} ${i===si?"cur":""}" data-status="${s}" ${ed?"":"disabled"}>${stg(s)}</button>`).join("")}</div>
       <div class="facts">
         <div><span class="eyebrow">Quantity</span><b class="${hot(it,"qty","unit")}">${esc(qtyStr(it))}</b></div>
         <div><span class="eyebrow">Supplier</span><b class="${hot(it,"supplier")}">${esc(it.supplier||"—")}</b></div>
@@ -2713,7 +2716,7 @@ function formSheet(it){
         <label>Lead time (weeks)<input class="f" id="fi-lead" name="leadWeeks" type="number" min="0" value="${esc(v.leadWeeks??"")}"></label>
         <label>Required on site<input class="f" id="fi-need" name="needBy" type="date" value="${esc(v.needBy||"")}"></label>
         <label>Unit cost (CAD)<input class="f" id="fi-cost" name="unitCost" type="number" step="any" min="0" value="${esc(v.unitCost??"")}"></label>
-        <label>Stage<select class="f" id="fi-status" name="status">${STAGES.map(s=>`<option ${s===v.status?"selected":""}>${s}</option>`).join("")}</select></label>
+        <label>Stage<select class="f" id="fi-status" name="status">${STAGES.map(s=>`<option value="${s}" ${s===v.status?"selected":""}>${stg(s)}</option>`).join("")}</select></label>
         ${assets?`<div class="full" style="font-size:12px;color:var(--muted)">Image
           <div class="photofield"><label class="btn ghost sm">${it&&it.photo?"Replace image":"Upload product or sample photo"}<input type="file" id="fi-photo" accept="image/jpeg,image/png,image/webp,image/gif" hidden></label><span class="mono" id="fi-photo-name">${it&&it.photo?"Current photo kept unless replaced":"Drop an image on the picture, or use a material plate below"}</span></div></div>`:""}
         <label class="full">Material plate
@@ -3000,7 +3003,7 @@ async function exportCSV(){
   const np=noPrices();
   const cols=["Order by","Code","Piece","Category","Zone","Qty","Unit","Supplier","Lead (wk)","Required on site",...(np?[]:[isClient()?"Unit price":"Unit cost","Extended"]),"Status","Specification","References"];
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
-  const rows=items.slice().sort((a,b)=>(orderBy(a)||8e15)-(orderBy(b)||8e15)).map(it=>{const ob=orderBy(it);return[ob?iso(ob):"",it.code,it.name,it.category,it.zone,it.qty,it.unit,it.supplier,it.leadWeeks,it.needBy,...(np?[]:[it.unitCost,(it.qty&&it.unitCost)?(it.qty*it.unitCost).toFixed(2):""]),it.status,
+  const rows=items.slice().sort((a,b)=>(orderBy(a)||8e15)-(orderBy(b)||8e15)).map(it=>{const ob=orderBy(it);return[ob?iso(ob):"",it.code,it.name,it.category,it.zone,it.qty,it.unit,it.supplier,it.leadWeeks,it.needBy,...(np?[]:[it.unitCost,(it.qty&&it.unitCost)?(it.qty*it.unitCost).toFixed(2):""]),stg(it.status),
     (it.specs||[]).map(s=>s.label+": "+s.value).join("; "),(it.refs||[]).map(r=>[r.kind,r.no,r.title].filter(Boolean).join(" ")).join("; ")].map(q).join(",")});
   const csv=[cols.map(q).join(","),...rows].join("\n");
   try{await downloads.save({filename:(project.name||"project").replace(/\W+/g,"-")+"-order-schedule.csv",data:new Blob([csv],{type:"text/csv"})});}catch(e){if(e&&e.code!=="cancelled"&&e.code!=="declined")toast("Export didn't complete.")}
@@ -3114,7 +3117,7 @@ function toDate(v){
   const m=t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);if(m)return m[1]+"-"+m[2].padStart(2,"0")+"-"+m[3].padStart(2,"0");
   const ms=Date.parse(t);return isNaN(ms)?null:iso(new Date(ms));
 }
-function toStage(v){const t=normH(v);if(!t)return null;if(/(deliver|on site|install|receiv)/.test(t))return"Delivered";if(/(order|\bpo\b|purchas)/.test(t))return"Ordered";if(/(approv|sign)/.test(t))return"Approved";if(/spec/.test(t))return"Specified";return"Concept"}
+function toStage(v){const t=normH(v);if(!t)return null;if(/(shop ?draw|deliver|on site|install|receiv|深化|到场)/.test(t))return"Delivered";if(/(order|\bpo\b|purchas|下单)/.test(t))return"Ordered";if(/(approv|sign|批准)/.test(t))return"Approved";if(/(spec|pric|报价|规格)/.test(t))return"Specified";return"Concept"}
 function toUnit(v){const t=normH(v).replace(/\./g,"");if(!t)return null;
   if(/^(m2|m²|sm|sqm|sq m|m\^2)$/.test(t))return"m²";if(/^(sf|sq ft|sqft|ft2|ft²)$/.test(t))return"sf";
   if(/^(lm|lin m|linear m|m)$/.test(t))return"lm";if(/^(lf|lin ft|linear ft)$/.test(t))return"lf";
@@ -3250,7 +3253,7 @@ function importSheet(){
     </section>
     <section class="sec"><header><h5>Preview</h5><span class="mono muted"><span>${pieces.length} pieces${skipped?` · ${skipped} rows without a name skipped`:""}</span>${(n=>n?` · <span>${n} picture${n===1?"":"s"} from the file</span>`:"")(pieces.filter(picOf).length)}</span></header>
       <div class="tablewrap" style="margin-top:0"><table><thead><tr><th>Code</th><th>Piece</th><th class="n">Qty</th><th>On site</th><th class="n">Lead</th><th>Stage</th><th class="n">Specs</th></tr></thead><tbody>
-      ${pieces.slice(0,6).map(p=>`<tr><td class="mono">${esc(p.code||"—")}</td><td>${esc(p.name)}</td><td class="n mono">${p.qty!=null?esc(p.qty)+" "+esc(p.unit||""):"—"}</td><td class="mono">${p.needBy?fmtD(parseD(p.needBy)):"—"}</td><td class="n mono">${p.leadWeeks!=null?esc(p.leadWeeks)+" wk":"—"}</td><td>${esc(p.status||"Concept")}</td><td class="n mono">${p.specs.length}</td></tr>`).join("")}
+      ${pieces.slice(0,6).map(p=>`<tr><td class="mono">${esc(p.code||"—")}</td><td>${esc(p.name)}</td><td class="n mono">${p.qty!=null?esc(p.qty)+" "+esc(p.unit||""):"—"}</td><td class="mono">${p.needBy?fmtD(parseD(p.needBy)):"—"}</td><td class="n mono">${p.leadWeeks!=null?esc(p.leadWeeks)+" wk":"—"}</td><td>${esc(stg(p.status||"Concept"))}</td><td class="n mono">${p.specs.length}</td></tr>`).join("")}
       ${pieces.length>6?`<tr><td colspan="7" class="muted">and ${pieces.length-6} more</td></tr>`:""}
       </tbody></table></div>
     </section>
@@ -3335,7 +3338,7 @@ function imageSheet(){
       :`<h2>${esc(im.title||"Untitled view")}</h2>${im.caption?`<p class="lede">${esc(im.caption)}</p>`:""}`}
       ${ed&&canDetect()?`<div class="detcta"><div><b>Find the materials in this view</b><span>Claude reads the image and drafts pieces for the schedule. You review them before anything is added.</span></div><button class="btn" data-a="detimg">Detect materials</button></div>`:""}
       <section class="sec"><header><h5>Pieces from this view</h5><span class="mono muted">${pcs.length}</span></header>
-        ${pcs.length?`<div class="minis">${pcs.map(p=>`<button class="mini-card" data-open="${p.id}"><img alt="" src="${imgFor(p,160)}"><span><b>${esc(p.name)}</b><span class="mono muted">${esc(p.code)} · ${esc(p.status)}</span></span></button>`).join("")}</div>`:`<p class="muted">None yet.</p>`}
+        ${pcs.length?`<div class="minis">${pcs.map(p=>`<button class="mini-card" data-open="${p.id}"><img alt="" src="${imgFor(p,160)}"><span><b>${esc(p.name)}</b><span class="mono muted">${esc(p.code)} · ${esc(stg(p.status))}</span></span></button>`).join("")}</div>`:`<p class="muted">None yet.</p>`}
       </section>
       ${ed?`<section class="sec"><header><h5>Remove image</h5></header>
         ${ui.confirmImgDel?`<div class="confirm">Remove this image from the project? Pieces detected from it stay in the book.<button class="btn danger sm" data-a="delimg">Remove image</button><button class="linkbtn" data-a="nodelimg">Keep it</button></div>`:`<span class="row2"><button class="btn danger sm" data-a="askdelimg">Remove from project</button><button class="btn ghost sm" data-a="imgtodraw">Move to Drawings</button></span>`}</section>`:""}
@@ -3574,8 +3577,8 @@ const ZH={
 "+ Add a cover image":"+ 添加封面图片","Choose an image or drop one here. Only admins can change it.":"选择一张图片或拖放到这里。只有管理员可以更改。","Change cover":"更换封面","Remove cover":"移除封面","Drop to use as the cover":"拖放到这里作为封面","Cover image added":"已添加封面图片",
 "Sourcebook":"选材手册","Sourcing library":"采购图库","Design to construction":"从设计到施工","Untitled":"未命名","project":"项目","Untitled project":"未命名项目",
 "Import":"导入","Add product":"添加产品","Edit project":"编辑项目","Update from sheet":"从表格更新","Linked Google Sheet ↗":"已关联 Google 表格 ↗",
-"Concept":"概念","Specified":"已定规格","Approved":"已批准","Ordered":"已下单","Delivered":"已到场",
-"Design intent":"设计意图","Spec + drawings":"规格 + 图纸","Client sign-off":"客户确认","PO placed":"已下采购单","On site":"已到现场",
+"Concept":"概念","Specified":"已定规格","Approved":"已批准","Ordered":"已下单","Delivered":"已到场","Under Review":"审核中","For Pricing":"待报价","Shop Drawing Review":"深化图审核",
+"Design intent":"设计意图","Spec + drawings":"规格 + 图纸","Being reviewed":"审核中","Awaiting prices":"等待报价","Shop drawings":"深化图","Client sign-off":"客户确认","PO placed":"已下采购单","On site":"已到现场",
 "Lookbook":"效果册","Project gallery":"项目图库","Order schedule":"订货计划","Finish schedule":"饰面表","Furniture schedule":"家具表","Decisions":"决策",
 "All":"全部","Finishes":"饰面","Stone":"石材","Millwork":"木作","Lighting":"灯具","Hardware":"五金","Plumbing":"洁具","Textiles":"织物","Furniture":"家具","Tile":"瓷砖","Glazing":"玻璃",
 "Filter by stage":"按阶段筛选","Showing example pieces because the server couldn't be reached. Check your connection and reload.":"示例预览。请在 claude.ai 中打开此页面，查看并编辑实际项目。",

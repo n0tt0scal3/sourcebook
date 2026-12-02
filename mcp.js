@@ -23,7 +23,7 @@ const STAGES = ["Concept", "Specified", "Approved", "Ordered", "Delivered"];
 const TYPE_NAMES = { S: "Sofas", L: "Lounge chairs", C: "Dining chairs", T: "Stools & bar stools", B: "Benches & ottomans", K: "Coffee & side tables", D: "Dining tables", E: "Desks & consoles", G: "Storage & TV units", R: "Beds & nightstands", 1: "Office", H: "Lighting", P: "Plumbing fixtures", X: "Vanities", Z: "Mirrors", M: "Millwork", I: "Doors", N: "Stone", J: "Flooring", W: "Wall panelling & wood", Q: "Partition systems", V: "Glass products", Y: "Signage", A: "Decor & accessories", O: "Other", U: "Not sorted yet" };
 
 const INSTRUCTIONS = `Sourcebook is the studio's interior sourcing app: projects, each with pieces (products and materials), finish and furniture schedules, an order schedule and a quotation, plus a studio-wide Sourcing library of supplier-catalogue images.
-- A piece has a code (e.g. SF-1, CH-2, LT-3), a status (Concept, Specified, Approved, Ordered, Delivered), quantity and unit, a price (unitCost in CAD, or unitCostCNY in yuan when priceBase is "CNY"), lead time in weeks and a need-by date. finishSchedule / furnitureSchedule put it on those schedules.
+- A piece has a code (e.g. SF-1, CH-2, LT-3), a status (stored as Concept, Specified, Approved, Ordered, Delivered; the app shows these as Under Review, For Pricing, Approved, Ordered, Shop Drawing Review, so use those names when talking to people), quantity and unit, a price (unitCost in CAD, or unitCostCNY in yuan when priceBase is "CNY"), lead time in weeks and a need-by date. finishSchedule / furnitureSchedule put it on those schedules.
 - The quotation is the landed cost (products + freight, insurance, duty, brokerage, delivery) plus the sourcing service % and sales tax, worked out by Sourcebook; don't recalculate it, read it from list_projects or get_project.
 - Library images are named CATEGORY_Catalogue_pPAGE_NN.jpg and always trace back to their catalogue PDF and page. Clients only see images an admin approved.
 - Read before changing (get_project / get_piece), tell the person exactly what you will change, and change only what they agreed to. Everyone on the project sees changes straight away, clients included.`;
@@ -259,7 +259,7 @@ const PIECE_FIELDS = {
   supplier: str("Supplier"), product: str("Product or collection"), modelCode: str("Supplier's model code"), zone: str("Room or zone"),
   qty: num("Quantity"), unit: str("Unit, e.g. ea, m2, lm"), priceBase: { type: "string", enum: ["CAD", "CNY"], description: "Which price is the source: CAD (unitCost) or CNY (unitCostCNY)" },
   unitCost: num("Unit price in CAD, before tax"), unitCostCNY: num("Unit price in yuan (¥)"), dutyRate: num("Duty %, overrides the project's default"), hsCode: str("HS code for duty"),
-  status: { type: "string", enum: STAGES, description: "Stage" }, leadWeeks: num("Lead time in weeks"), needBy: str("Need-by date, YYYY-MM-DD; empty clears it"),
+  status: { type: "string", enum: STAGES, description: "Stage. Shown in the app as: Concept = Under Review, Specified = For Pricing, Approved, Ordered, Delivered = Shop Drawing Review" }, leadWeeks: num("Lead time in weeks"), needBy: str("Need-by date, YYYY-MM-DD; empty clears it"),
   dims: str("Dimensions"), finishName: str("Finish name"), application: str("Where it's used"), upholstery: str("Upholstery"), frameFinish: str("Frame finish"),
   notes: str("Internal notes (never shown to clients)"), custom: bool("Custom piece (uses the custom sourcing rate)"),
   finishSchedule: bool("Show on the finish schedule"), furnitureSchedule: bool("Show on the furniture schedule"),
@@ -410,7 +410,7 @@ const TOOLS = [
     description: "The \"Have something you want?\" (TBS) requests sent to the studio: what was asked for, from which project, by whom, and where each one stands.", properties: {},
     run: async (_a, call) => (ok(await call("GET", "/api/sourcing")).requests || []).map(({ photo, file, chg, ...o }) => ({ ...o, hasPhoto: !!photo })) },
   { name: "add_library_item", title: "Add a library image to a project", destructive: false,
-    description: "Add a library image to a project as a new piece (Concept stage), with its photo, model code, supplier and a link to its catalogue page. If the project already has that image, the existing piece is returned unless again=true.",
+    description: "Add a library image to a project as a new piece (Under Review stage, stored as Concept), with its photo, model code, supplier and a link to its catalogue page. If the project already has that image, the existing piece is returned unless again=true.",
     properties: { project: projectArg, file: str("Library image file name from search_library"), again: bool("Add it once more as its own piece (e.g. the same chair in two rooms)") }, required: ["project", "file"],
     run: async (a, call) => {
       const x = await findProject(call, a.project);

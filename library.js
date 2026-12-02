@@ -6,7 +6,6 @@
 (function () {
   "use strict";
   const LIB_LABEL = { "BILLA-Sofa": ["Billa", "Sofas & lounge chairs"], "BILLA-CoffeeTV": ["Billa", "Coffee tables & TV units"], "BILLA-Dining": ["Billa", "Dining"], "BILLA-Outdoor": ["Billa", "Outdoor"], "HALO": ["HALO", "Collection 2026"], "Kaiwuli": ["Kaiwuli", "Catalogue 2026"], "TO-Tearsheet": ["TO Interactive", "Tearsheets 2025"] };
-  const LIB_ROOT = "G:\\My Drive\\LMNL\\90 CHINA PRODUCTS\\";
   const ZH = {
     "Sourcebook can't check Google Drive for new catalogues:": "选材手册无法检查 Google 云盘上的新目录：", "Check again": "重新检查", "No new catalogues on Google Drive.": "Google 云盘上没有新目录。", "Check now": "立即检查",
     "Ignore": "忽略", "Couldn't get the PDF from Google Drive. Try again.": "无法从 Google 云盘获取 PDF，请重试。", "Checking Google Drive…": "正在检查 Google 云盘…", "Google Drive couldn't be reached.": "无法连接 Google 云盘。",
@@ -27,7 +26,7 @@
     "Products approved by the studio. Open one to see where it comes from, or add it to a project.": "工作室已批准的产品。打开可查看来源，或将其添加到项目。",
     "Products approved by the studio. Open one to see where it comes from, or add it to this project with its source attached.": "工作室已批准的产品。打开可查看来源，或将其连同来源一起添加到本项目。",
     "Search a code, product or page, e.g. AA01, Ampleforth, p44": "搜索编号、产品或页码，例如 AA01、p44", "Catalogue": "图册", "Page": "页码", "Codes on page": "本页编号", "Source": "来源",
-    "Catalogue folder": "图册文件夹", "Image file": "图片文件", "Copy source note": "复制来源说明", "In the library": "图库状态", "Approve": "批准", "Unapprove": "取消批准",
+    "Text on the page": "页面文字", "Translating…": "正在翻译…", "In the library": "图库状态", "Approve": "批准", "Unapprove": "取消批准",
     "Open the piece in this project": "打开本项目中的该项", "Add another": "再添加一个", "Adds it again as a separate piece with its own code, e.g. for another room or finish.": "作为单独的一项再次添加，使用新的编号，例如用于另一个房间或另一种饰面。", "Adding…": "正在添加…", "Close": "关闭", "Source note copied": "来源说明已复制", "Couldn't save. Check your connection and try again.": "无法保存，请检查网络后重试。",
     "Approved images are shown to everyone, clients included. Unapproving hides it again; pieces already added to projects stay.": "已批准的图片对所有人（包括客户）可见。取消批准会再次隐藏；已添加到项目的项目会保留。",
     "Couldn't add it. Try again.": "无法添加，请重试。", "Approved. Untick to hide it.": "已批准，取消勾选以隐藏。", "Not approved. Tick to approve.": "未批准，勾选以批准。", "Selected. Press Ctrl+C to copy.": "已选中，按 Ctrl+C 复制。",
@@ -310,14 +309,13 @@ button[data-sbl=addcat].over{outline:1.5px dashed var(--ink);outline-offset:4px}
 .sbl-kv .k{color:var(--muted);font-size:13px}
 .sbl-kv a{color:var(--ink);text-underline-offset:3px;overflow-wrap:anywhere}
 .sbl-kv .m{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere}
-.sbl-note{margin-top:22px;padding:14px 16px;background:var(--accent-soft);display:flex;flex-direction:column;gap:8px}
-.sbl-note code{font-family:var(--mono);font-size:12px;overflow-wrap:anywhere;color:var(--ink)}
 .sbl-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
 .sbl-hint{color:var(--muted);font-size:13px;margin:10px 0 0}
 .sbl-added{flex-basis:100%;margin:2px 0 0;color:var(--ok);font-size:13.5px;font-weight:600}
 .sbl-pick{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--muted);min-width:min(100%,260px)}
 .sbl-pick select{font:inherit;font-size:15px;color:var(--ink);background:transparent;border:0;border-bottom:1px solid var(--rule);padding:7px 2px}
-.sbl-excerpt{margin:16px 0 0;color:var(--muted);font-size:13px;max-width:65ch}
+.sbl-ptext{margin:0;font-size:16px;line-height:1.6;color:var(--ink);max-width:65ch;white-space:pre-line}
+.sbl-wait{font-size:12px;color:var(--muted);font-family:var(--mono)}
 .sbl-split{display:grid;grid-template-columns:minmax(170px,210px) minmax(0,1fr);gap:0 34px;align-items:start}
 .sbl-main{min-width:0}
 .sbl-side{position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:auto;padding-top:28px;scrollbar-width:thin}
@@ -810,7 +808,21 @@ button[data-sbl=addcat].over{outline:1.5px dashed var(--ink);outline-offset:4px}
     });
   }
 
-  function sourceNote(o) { const S = LIB.sups[o.sup]; return `${o.file}\nSource: ${S.pdf}, page ${o.page} of ${S.pages} (${S.cat})\nPDF: ${S.up && !S.drive ? location.origin : ""}${pdfURL(S)}` + (S.up ? "" : `\nImage: ${LIB_ROOT}_IMAGE LIBRARY\\${S.cat}\\${o.sup}\\${o.file}`); }
+  // The text printed on the catalogue page. In English it's shown translated (Claude, once per page, kept on the server);
+  // in Chinese, as printed.
+  const textEn = new Map(); // "catalogue|page" -> English, or a pending promise
+  const hasZh = x => /[\u3400-\u9fff]/.test(x || "");
+  function pageTextHTML(o) { return o.text ? `<section class="sbl-sec"><header><h5>${t("Text on the page")}</h5></header>${pageTextP(o)}</section>` : ""; }
+  function pageTextP(o) {
+    const k = o.sup + "|" + o.page, want = !zh() && hasZh(o.text), en = want ? textEn.get(k) : null, ready = typeof en === "string";
+    if (want && !en) setTimeout(() => loadEn(o), 0);
+    return `<p class="sbl-ptext" id="sbl-ptext">${want && !ready ? `<span class="sbl-wait">${t("Translating…")}</span> ` : ""}${esc(ready ? en : o.text)}</p>`;
+  }
+  function loadEn(o) {
+    const k = o.sup + "|" + o.page; if (textEn.has(k)) return;
+    const finish = en => { textEn.set(k, en || o.text); const el = $("#sbl-ptext"), cur = LIB.items[ui.open]; if (el && cur && cur.sup === o.sup && cur.page === o.page) el.outerHTML = pageTextP(cur); };
+    textEn.set(k, fetch("/api/library/text-en?file=" + encodeURIComponent(o.file)).then(r => r.ok ? r.json() : {}).then(j => finish(j.en)).catch(() => finish("")));
+  }
   // After an add the card stays open on the same product and says where it went, so you can carry on with ‹ ›.
   function addedHTML(o) {
     const d = done.get(o.file); if (!d || !d.length) return "";
@@ -871,11 +883,9 @@ button[data-sbl=addcat].over{outline:1.5px dashed var(--ink);outline-offset:4px}
           <div><span class="eyebrow">${t("Codes on page")}</span><b style="font-family:var(--mono);font-size:15px">${esc(o.codes.slice(0, 4).join(" ") || "—")}</b></div>
         </div>
         <div class="sbl-row" style="margin-top:22px;align-items:flex-end">${addControls(o)}</div>
+        ${pageTextHTML(o)}
         <section class="sbl-sec"><header><h5>${t("Source")}</h5></header>
-          <div class="sbl-kv"><div class="k">${t("Catalogue page")}</div><div><button class="linkbtn" data-sbl="gopage" data-i="${o.i}" title="${esc(t("Opens the page inside Sourcebook"))}">${pageBtn(o)} ›</button></div><div class="k">PDF</div><div><a href="${esc(pdfURL(S))}" target="_blank" rel="noopener">${esc(S.pdf)} ↗</a></div>${libEdit ? `<div class="k">${t("Catalogue cover")}</div><div>${coverOf(o.sup) === o ? `✓ ${t("This is the cover")}${meta[o.sup] && meta[o.sup].cover ? ` · <button class="linkbtn" data-sbl="coverx">${t("Back to page 1")}</button>` : ""}` : `<button class="linkbtn" data-sbl="cover">${t("Use this image as the cover")}</button>`}</div>` : ""}
-            ${host.internal() && !S.up ? `<div class="k">${t("Catalogue folder")}</div><div class="m">${esc(LIB_ROOT + S.cat)}</div>
-            <div class="k">${t("Image file")}</div><div class="m">${esc(LIB_ROOT + "_IMAGE LIBRARY\\" + S.cat + "\\" + o.sup + "\\")}</div>` : ""}</div>
-          ${host.internal() ? `<div class="sbl-note"><code id="sbl-note">${esc(sourceNote(o)).replace(/\n/g, "<br>")}</code><div class="sbl-row" style="margin-top:0"><button class="btn sm" data-sbl="copy">${t("Copy source note")}</button><span class="mono" style="font-size:11.5px;color:var(--muted)">${zh() ? `PDF 从第 1 页打开；此图片在第 ${o.page} 页。` : `The PDF opens at page 1; this image is on page ${o.page}.`}</span></div></div>` : ""}
+          <div class="sbl-kv"><div class="k">${t("Catalogue page")}</div><div><button class="linkbtn" data-sbl="gopage" data-i="${o.i}" title="${esc(t("Opens the page inside Sourcebook"))}">${pageBtn(o)} ›</button></div><div class="k">PDF</div><div><a href="${esc(pdfURL(S))}" target="_blank" rel="noopener">${esc(S.pdf)} ↗</a></div></div>
         </section>
         ${cur ? `<section class="sbl-sec"><header><h5>${t("Product type")}</h5></header>
           <label class="sbl-pick" style="margin-top:10px"><select id="sbl-type">${typesAZ().filter(x => x[0] !== "U" || typeOf(o) === "U").map(([c]) => `<option value="${c}" ${typeOf(o) === c ? "selected" : ""}>${esc(typeName(c))}</option>`).join("")}</select></label>
@@ -883,7 +893,6 @@ button[data-sbl=addcat].over{outline:1.5px dashed var(--ink);outline-offset:4px}
         ${cur ? `<section class="sbl-sec"><header><h5>${t("In the library")}</h5><span class="mono" style="color:var(--muted)">${x ? t("Approved") : t("Not approved")}</span></header>
           <p class="sbl-hint">${t("Approved images are shown to everyone, clients included. Unapproving hides it again; pieces already added to projects stay.")}</p>
         </section>` : ""}
-        ${o.text ? `<p class="sbl-excerpt">${zh() ? "页面文字：" : "Text on the page: "}${esc(o.text.slice(0, 220))}${o.text.length > 220 ? "…" : ""}</p>` : ""}
       </div></section>
     ${ui.zoom && full.has(o.file) ? `<div class="sbl-zoomview" data-sbl="unzoom" role="dialog" aria-label="${esc(o.file)}"><img src="/lib/full/${esc(o.file)}" alt="${esc(o.file)}">${navHTML()}</div>` : ""}`;
   }
@@ -1524,7 +1533,6 @@ button[data-sbl=addcat].over{outline:1.5px dashed var(--ink);outline-offset:4px}
     else if (a === "cvpset" && libEdit && ui.cvp) { const o = LIB.items[+el.dataset.i]; if (o) cvpSet(o.file); }
     else if (a === "cvpreset" && libEdit && ui.cvp) cvpSet("");
     else if (a === "rensave" && libEdit && ui.ren) saveName();
-    else if ((a === "cover" || a === "coverx") && libEdit) { const o = LIB.items[ui.open]; if (o) saveMeta(o.sup, { cover: a === "cover" ? o.file : "" }).then(() => host.layer()).catch(() => {}); }
     else if (a === "feat" && isAdm()) { const o = LIB.items[ui.open]; if (o) { toggleFeat(o); host.layer(); repaint(); } }
     else if (a === "fprev" || a === "fnext") fGo(fIdx + (a === "fnext" ? 1 : -1));
     else if (a === "fplay") { fUser = !fUser; fResume(); }
@@ -1535,11 +1543,6 @@ button[data-sbl=addcat].over{outline:1.5px dashed var(--ink);outline-offset:4px}
     else if (a === "add") add();
     else if (a === "again") add(true);
     else if (a === "piece") { const id = el.dataset.id; ui.open = null; host.openPiece(id); }
-    else if (a === "copy") {
-      const o = LIB.items[ui.open]; if (!o) return;
-      try { await navigator.clipboard.writeText(sourceNote(o)); host.toast(t("Source note copied")); }
-      catch (_) { const r = document.createRange(); r.selectNodeContents($("#sbl-note")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); host.toast(t("Selected. Press Ctrl+C to copy.")); }
-    }
   });
   document.addEventListener("change", e => {
     const el = e.target;

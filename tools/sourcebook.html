@@ -767,8 +767,13 @@ select option,select optgroup{background-color:var(--paper);color:var(--ink)}
 
 <script>
 (function(){
-const STAGES=["Concept","Specified","Approved","Ordered","Delivered"];
-const STAGE_NOTE={Concept:"Design intent",Specified:"Spec + drawings",Approved:"Client sign-off",Ordered:"PO placed",Delivered:"On site"};
+// Stored value "Delivered" is shown as Shop Drawing Review and comes before Ordered.
+const STAGES=["Concept","Specified","Approved","Delivered","Ordered"];
+const ORDERED=STAGES.indexOf("Ordered");
+// Stored status values stay the same; these are the names people see.
+const STAGE_LABEL={Concept:"Under Review",Specified:"For Pricing",Approved:"Approved",Ordered:"Ordered",Delivered:"Shop Drawing Review"};
+const stg=v=>STAGE_LABEL[v]||v||"";
+const STAGE_NOTE={Concept:"Being reviewed",Specified:"Awaiting prices",Approved:"Client sign-off",Ordered:"PO placed",Delivered:"Shop drawings"};
 const MATERIALS=["stone","wood","metal","textile","terrazzo","plaster","glass","tile"];
 const CATS=["Finishes","Stone","Millwork","Lighting","Hardware","Plumbing","Textiles","Furniture","Tile","Glazing"];
 const DAY=86400000;
@@ -1846,7 +1851,7 @@ async function loadSummaries(){
       const uc=it=>it.priceBase==="CNY"&&it.unitCostCNY!=null&&it.unitCostCNY!==""?Number(it.unitCostCNY)/fxr:it.unitCost==null||it.unitCost===""?null:Number(it.unitCost);
       const total=quoteTotals(its.map(it=>({...it,unitCost:uc(it),priceBase:"CAD"})),main).total;
       const stages=Object.fromEntries(STAGES.map(s=>[s,its.filter(i=>i.status===s).length]));
-      let overdue=0,soon=0;its.forEach(it=>{if(STAGES.indexOf(it.status)>=3)return;const ob=orderBy(it);if(!ob)return;const d=Math.round((ob-today)/DAY);if(d<0)overdue++;else if(d<=21)soon++});
+      let overdue=0,soon=0;its.forEach(it=>{if(STAGES.indexOf(it.status)>=ORDERED)return;const ob=orderBy(it);if(!ob)return;const d=Math.round((ob-today)/DAY);if(d<0)overdue++;else if(d<=21)soon++});
       const cover=ims.slice().sort((a,b)=>(a.order??0)-(b.order??0))[0]?.asset||its.find(i=>i.photo)?.photo||null;
       const thumbs=its.filter(i=>i.photo&&i.photo!==cover).slice(0,2).map(i=>i.photo);
       const created=[r.created,...its.map(i=>i.created)].filter(Boolean).sort().pop();
@@ -1869,7 +1874,7 @@ function projectsView(){
   const cols=["var(--muted)","var(--accent)","var(--ok)","var(--warn)","var(--ink)"];const ed=canWrite&&!preview;
   return`<section class="psum">
       <div><span class="eyebrow">Active projects</span><b>${act.length}</b></div>
-      <div><span class="eyebrow">Pieces in sourcing</span><b>${S(p=>p.n-p.stages.Delivered)}</b></div>
+      <div><span class="eyebrow">Pieces in sourcing</span><b>${S(p=>p.n-p.stages.Ordered)}</b></div>
       <div><span class="eyebrow">Orders overdue</span><b class="${S(p=>p.overdue)?"crit":""}">${S(p=>p.overdue)}</b></div>
       <div><span class="eyebrow">Due in 3 weeks</span><b>${S(p=>p.soon)}</b></div>
       <div><span class="eyebrow">Quoted value</span><b>${money(S(p=>p.cad))||"$0"}</b><small class="mono">¥${Math.round(S(p=>p.cny)).toLocaleString(lang==="zh"?"zh-CN":"en-CA")} · across all projects</small></div></section>
@@ -1881,7 +1886,7 @@ function projectsView(){
             ${p.id===cur?`<span class="pbadge now">Open now</span>`:p.archived?`<span class="pbadge arch">Archived</span>`:p.overdue?`<span class="pbadge">${p.overdue} overdue</span>`:p.soon?`<span class="pbadge soon">${p.soon} due soon</span>`:""}</span>
           <span class="pphase">${esc(p.phase||"")}</span><span class="pname">${esc(p.name)}</span><span class="pwhere">${esc([p.client,p.location].filter(Boolean).join(" · "))}</span>
           <span class="pstage">${p.n?STAGES.map((s,i)=>p.stages[s]?`<i style="width:${p.stages[s]/p.n*100}%;background:${cols[i]}"></i>`:"").join(""):""}</span>
-          <span class="plegend">${STAGES.map((s,i)=>p.stages[s]?`<span style="--c:${cols[i]}">${s} ${p.stages[s]}</span>`:"").join("")}</span>
+          <span class="plegend">${STAGES.map((s,i)=>p.stages[s]?`<span style="--c:${cols[i]}">${stg(s)} ${p.stages[s]}</span>`:"").join("")}</span>
           <span class="pmeta"><span><b>${p.n}</b><span>pieces</span></span><span><b>${p.drawings}</b><span>drawings</span></span><span><b>${money(p.cad)||"$0"}</b><span>quoted (CAD)</span></span></span>
         </button>
         ${ed?`<button class="pmore" data-pmenu="${p.id}" aria-label="Project options" aria-expanded="${menu}">⋯</button>`:""}
@@ -2074,17 +2079,19 @@ function quickAdd(file){ui.open="new";ui.mode="edit";renderLayer();setTimeout(()
 /* ---------- drop files onto a piece's drawings & references ---------- */
 async function addRefFiles(id,files){
   const it=items.find(i=>i.id===id);if(!it||!assets)return;
-  const ok=[...files].filter(f=>/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(f.type));
+  // CAD files often arrive with no type, so DWG and DXF are known by their extension.
+  const cadType=f=>/\.dwg$/i.test(f.name)?"application/acad":/\.dxf$/i.test(f.name)?"application/dxf":null;
+  const ok=[...files].filter(f=>/^(application\/pdf|image\/(jpeg|png|webp|gif))$/.test(f.type)||cadType(f));
   const skipped=files.length-ok.length;
-  if(!ok.length){toast("Drop PDFs or images. Link other files (like .dwg) with the form instead.");return}
+  if(!ok.length){toast("Drop PDFs, images or CAD files (DWG, DXF).");return}
   toast(`Attaching ${ok.length} file${ok.length===1?"":"s"}…`);
   const added=[];
-  for(const f of ok){try{const r=await assets.upload(f);added.push({file:f,ref:{kind:/pdf/.test(f.type)?"Drawing":"Spec sheet",no:"",title:f.name.replace(/\.[a-z0-9]+$/i,""),url:null,asset:r.id,mime:f.type}})}catch(err){toast(uploadMsg(err))}}
+  for(const f of ok){const cad=cadType(f),type=cad||f.type;try{const r=await assets.upload(f,{type});added.push({file:f,cad:!!cad,ref:{kind:cad||/pdf/.test(type)?"Drawing":"Spec sheet",no:"",title:f.name.replace(/\.[a-z0-9]+$/i,"")+(cad?` (${cad==="application/acad"?"DWG":"DXF"})`:""),url:null,asset:r.id,mime:type}})}catch(err){toast(uploadMsg(err))}}
   if(!added.length)return;
   const cur=items.find(i=>i.id===id);const base=(cur.refs||[]).length;
   setItem(id,{refs:[...(cur.refs||[]),...added.map(a=>a.ref)]});
-  toast(`${added.length} file${added.length===1?"":"s"} attached${skipped?` · ${skipped} skipped (only PDFs and images)`:""}`);
-  if(canDetect())scanRef(id,base,added[0].file);
+  toast(`${added.length} file${added.length===1?"":"s"} attached${skipped?` · ${skipped} skipped (only PDFs, images and CAD files)`:""}`);
+  const first=added.findIndex(a=>!a.cad);if(canDetect()&&first>=0)scanRef(id,base+first,added[first].file);
 }
 
 /* ---------- product package: product sheet PDF + attachments in one ZIP ---------- */
@@ -2096,7 +2103,7 @@ function pieceRows(it){
     ["Manufacturer / supplier",it.supplier],["Product / collection",it.product],["Model / item code",it.modelCode],["Material category",it.materialCategory],
     ["Colour / finish name",it.finishName],["Application",it.application],["Dimensions",it.dims],["Frame / base finish",it.frameFinish],["Upholstery",it.upholstery],
     ["Lead time",it.leadWeeks?it.leadWeeks+" weeks":""],["Required on site",it.needBy?fmtD(parseD(it.needBy),true):""],["Order by",ob?fmtD(ob,true):""],
-    ["Unit price",[money(cad,"CAD"),isClient()?"":money(cny,"CNY")].filter(Boolean).join(" · ")],["Extended",cad!=null&&isFinite(q)&&q?[money(cad*q,"CAD"),isClient()?"":money(cny*q,"CNY")].filter(Boolean).join(" · "):""],["Status",it.status]]
+    ["Unit price",[money(cad,"CAD"),isClient()?"":money(cny,"CNY")].filter(Boolean).join(" · ")],["Extended",cad!=null&&isFinite(q)&&q?[money(cad*q,"CAD"),isClient()?"":money(cny*q,"CNY")].filter(Boolean).join(" · "):""],["Status",stg(it.status)]]
     .filter(([,v])=>v!=null&&String(v).trim()!=="");
 }
 const loadImg=src=>new Promise(r=>{const im=new Image();im.onload=()=>r(im);im.onerror=()=>r(null);im.src=src;setTimeout(()=>r(null),12000)});
@@ -2198,7 +2205,7 @@ async function downloadRef(itemId,i){
   }catch(_){toast("The file couldn't be downloaded. Try again.")}
 }
 const safeName=x=>String(x||"").replace(/[\\/:*?"<>|\u0000-\u001f]+/g," ").replace(/\s+/g," ").trim().slice(0,90)||"file";
-const EXT={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","model/gltf-binary":"glb","model/vnd.usdz+zip":"usdz"};
+const EXT={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/gif":"gif","model/gltf-binary":"glb","model/vnd.usdz+zip":"usdz","application/acad":"dwg","application/dxf":"dxf"};
 let pkgBusy=false;
 async function downloadPackage(it){
   if(pkgBusy)return;pkgBusy=true;toast("Preparing the package…");
@@ -2235,6 +2242,7 @@ document.addEventListener("click",e=>{const t=e.target.closest&&e.target.closest
 /* ---------- attachments ---------- */
 const CLIP_SVG=`<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5l-8.6 8.6a5.5 5.5 0 01-7.8-7.8l8.6-8.6a3.7 3.7 0 015.2 5.2l-8.6 8.6a1.8 1.8 0 01-2.6-2.6l7.9-7.9"/></svg>`;
 function attachments(it){return (it.refs||[]).filter(r=>r.asset||r.url)}
+const isCad=r=>/^application\/(acad|dxf)$/.test(r&&r.mime||"");
 function clip(it,cls=""){const n=attachments(it).length;if(!n)return"";return`<span class="clip ${cls}" role="button" tabindex="0" data-clip="${it.id}" title="${n} attachment${n>1?"s":""}" aria-label="View ${n} attachment${n>1?"s":""}">${CLIP_SVG}<span>${n}</span></span>`}
 function refHref(r){return r.asset?"/_blob/"+r.asset:r.url}
 function openClip(el){
@@ -2266,7 +2274,7 @@ function fmtD(d,long){if(!d)return"—";return d.toLocaleDateString(lang==="zh"?
 function iso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
 function orderBy(it){const n=parseD(it.needBy);if(!n)return null;return new Date(n.getTime()-(Number(it.leadWeeks)||0)*7*DAY)}
 function urgency(it){
-  const si=STAGES.indexOf(it.status);if(si>=3)return null;
+  const si=STAGES.indexOf(it.status);if(si>=ORDERED)return null;
   const ob=orderBy(it);if(!ob)return null;const days=Math.round((ob-today())/DAY);
   if(days<0)return{cls:"crit",label:"Order overdue "+(-days)+"d"};
   if(days<=21)return{cls:"warn",label:"Order in "+days+"d"};
@@ -2311,7 +2319,7 @@ function render(){
   </header>
   ${preview?`<div class="notice">Preview with example pieces. Open this page from claude.ai to see and edit the live project.</div>`:""}
   <nav class="stages" aria-label="Filter by stage">
-    ${STAGES.map(s=>`<button class="stage" data-stage="${s}" aria-pressed="${ui.stage===s}"><span class="eyebrow">${s}</span><b>${counts[s]}</b><span>${STAGE_NOTE[s]}</span></button>`).join("")}
+    ${STAGES.map(s=>`<button class="stage" data-stage="${s}" aria-pressed="${ui.stage===s}"><span class="eyebrow">${stg(s)}</span><b>${counts[s]}</b><span>${STAGE_NOTE[s]}</span></button>`).join("")}
   </nav>
   <div class="bar">
     <div class="tabs" role="tablist">
@@ -2378,7 +2386,7 @@ function lookbook(){
     <button class="card ${p}${ui.flash===it.id?" dupflash":""}" data-open="${it.id}">
       <div class="plate ${fitOf(it)==="contain"?"fitwhole":""}"><img alt="" src="${imgFor(it,size==="l"||p==="feature"?760:size==="s"?360:520)}" loading="lazy"><span class="tag mono">${esc(it.code||"")}</span>${hasModel(it)?`<span class="b3d mono" title="3D model">3D</span>`:""}${clip(it,"onplate")}${u?`<span class="late mono">${u.label}</span>`:""}${newsOf(it)?`<span class="newtag">${newsOf(it).isNew?"New":"Updated"}</span>`:""}${tileDup(it)}${tileDel(it)}</div>
       <div class="cap"><h3>${esc(it.name)}</h3><span class="q">${esc(qtyStr(it))}</span>
-      <div class="sub"><span><i class="dot s-${esc(it.status)}"></i>${esc(it.status)}</span><span>${esc(it.category||"")}</span>${it.supplier?`<span>${esc(it.supplier)}</span>`:""}${reviewChip(it)}${(()=>{const n=commentsFor(it.id).length;return n?`<span class="ccount">${n} comment${n===1?"":"s"}</span>`:""})()}</div></div>
+      <div class="sub"><span><i class="dot s-${esc(it.status)}"></i>${esc(stg(it.status))}</span><span>${esc(it.category||"")}</span>${it.supplier?`<span>${esc(it.supplier)}</span>`:""}${reviewChip(it)}${(()=>{const n=commentsFor(it.id).length;return n?`<span class="ccount">${n} comment${n===1?"":"s"}</span>`:""})()}</div></div>
     </button>`}).join("")}${addTile}</div>`;
 }
 const SCHED_SORTS=[["date","Order-by date"],["category","Category"],["code","Code"],["supplier","Supplier"],["status","Status"]];
@@ -2393,12 +2401,12 @@ function schedule(){
     supplier:(a,b)=>txt(a.supplier,b.supplier)||byDate(a,b),
     status:(a,b)=>STAGES.indexOf(a.status)-STAGES.indexOf(b.status)||byDate(a,b)}[sortBy];
   const groupOf={date:it=>{const ob=orderBy(it);return ob?ob.toLocaleDateString(lang==="zh"?"zh-CN":"en-CA",{month:"long",year:"numeric"}):"No site date"},
-    category:it=>it.category||"No category",supplier:it=>it.supplier||"No supplier",status:it=>it.status||"No status",code:()=>""}[sortBy];
+    category:it=>it.category||"No category",supplier:it=>it.supplier||"No supplier",status:it=>stg(it.status)||"No status",code:()=>""}[sortBy];
   const list=filtered().slice().sort(cmp),dup=canDup();
-  const open=list.filter(i=>STAGES.indexOf(i.status)<3);
+  const open=list.filter(i=>STAGES.indexOf(i.status)<ORDERED);
   const overdue=open.filter(i=>{const o=orderBy(i);return o&&o<today()}).length;
   const soon=open.filter(i=>{const o=orderBy(i);return o&&o>=today()&&o-today()<=30*DAY}).length;
-  const placed=list.filter(i=>STAGES.indexOf(i.status)>=3).length;
+  const placed=list.filter(i=>STAGES.indexOf(i.status)>=ORDERED).length;
   let month="";
   const rows=list.map(it=>{const ob=orderBy(it);const m=groupOf(it);const u=urgency(it);
     const head=m&&m!==month?(month=m,`<tr class="month"><td colspan="${dup?10:9}">${esc(m)}</td></tr>`):"";
@@ -2411,7 +2419,7 @@ function schedule(){
       <td class="${hot(it,"supplier")}">${esc(it.supplier||"—")}</td>
       <td class="n mono${hot(it,"leadWeeks")}">${it.leadWeeks?esc(it.leadWeeks)+" wk":"—"}</td>
       <td class="mono${hot(it,"needBy")}">${fmtD(parseD(it.needBy))}</td>
-      <td class="${hot(it,"status")}">${u?`<span class="pill ${u.cls}">${u.label}</span>`:`<span><i class="dot s-${esc(it.status)}"></i>${esc(it.status)}</span>`}</td>${dup?`<td class="dupcell">${rowDup(it)}</td>`:""}
+      <td class="${hot(it,"status")}">${u?`<span class="pill ${u.cls}">${u.label}</span>`:`<span><i class="dot s-${esc(it.status)}"></i>${esc(stg(it.status))}</span>`}</td>${dup?`<td class="dupcell">${rowDup(it)}</td>`:""}
     </tr>`}).join("");
   return`
   <div class="sum">
@@ -2511,7 +2519,7 @@ function renderLayer(passive){
       ${(()=>{const n=newsOf(it);if(!n)return"";const f=chgFields(n);return`<div class="newsline"><span><b>●</b> ${n.isNew?"New from "+newsFrom():"Updated by "+newsFrom()}${n.by?" ("+esc(n.by)+")":""} · ${fmtD(new Date(n.at),true)}</span>${!n.isNew&&f.length?`<span>${f.map(esc).join(", ")}</span>`:""}<button class="seenbtn" data-seen="${it.id}">✓ Mark seen</button></div>`})()}
       ${it.description?`<p class="lede">${esc(it.description)}</p>`:""}
       ${libLine(it)}
-      <div class="steps">${STAGES.map((s,i)=>`<button class="step ${i<si?"done":""} ${i===si?"cur":""}" data-status="${s}" ${ed?"":"disabled"}>${s}</button>`).join("")}</div>
+      <div class="steps">${STAGES.map((s,i)=>`<button class="step ${i<si?"done":""} ${i===si?"cur":""}" data-status="${s}" ${ed?"":"disabled"}>${stg(s)}</button>`).join("")}</div>
       <div class="facts">
         <div><span class="eyebrow">Quantity</span><b class="${hot(it,"qty","unit")}">${esc(qtyStr(it))}</b></div>
         <div><span class="eyebrow">Supplier</span><b class="${hot(it,"supplier")}">${esc(it.supplier||"—")}</b></div>
@@ -2524,9 +2532,9 @@ function renderLayer(passive){
 
       ${agentNotesSection(it)}
       ${extraImagesSection(it,ed&&!!assets)}
-      <section class="sec refsec"><header><h5>Drawings &amp; references</h5><span class="mono muted">${(it.refs||[]).length}${ed&&assets?" · drop PDFs or images here":""}</span></header>
+      <section class="sec refsec"><header><h5>Drawings &amp; references</h5><span class="mono muted">${(it.refs||[]).length}${ed&&assets?" · drop PDFs, images or DWG/DXF here":""}</span></header>
         ${scanPanel(it)}
-        <div class="refs">${(it.refs||[]).map((r,i)=>{const href=r.asset?"/_blob/"+r.asset:r.url;return`<div class="ref"><span class="kind">${esc(r.kind)}</span><span class="mono no">${esc(r.no||"")}</span>${r.asset?`<a class="t" href="${esc(href)}" data-viewref="${it.id}:${i}">${esc(r.title||r.no||"Open")}</a>`:href?`<a class="t" href="${esc(href)}" target="_blank" rel="noopener">${esc(r.title||r.no||"Open")} ↗</a>`:`<span class="t">${esc(r.title)}</span>`}${ed&&r.asset?`<button class="readbtn" data-readref="${i}" title="Read this attachment and fill in details" ${ui.scan&&ui.scan.status==="run"?"disabled":""}>Read</button>`:"<span></span>"}${r.asset?`<button class="readbtn dl" data-dlref="${i}" title="Download this file">Download</button>`:"<span></span>"}${ed?`<button class="x" data-delref="${i}" aria-label="Remove">×</button>`:"<span></span>"}</div>`}).join("")||`<p class="muted">No drawings or spec sheets linked yet.</p>`}</div>
+        <div class="refs">${(it.refs||[]).map((r,i)=>{const href=r.asset?"/_blob/"+r.asset:r.url;return`<div class="ref"><span class="kind">${esc(r.kind)}</span><span class="mono no">${esc(r.no||"")}</span>${r.asset?`<a class="t" href="${esc(href)}" data-viewref="${it.id}:${i}">${esc(r.title||r.no||"Open")}</a>`:href?`<a class="t" href="${esc(href)}" target="_blank" rel="noopener">${esc(r.title||r.no||"Open")} ↗</a>`:`<span class="t">${esc(r.title)}</span>`}${ed&&r.asset&&!isCad(r)?`<button class="readbtn" data-readref="${i}" title="Read this attachment and fill in details" ${ui.scan&&ui.scan.status==="run"?"disabled":""}>Read</button>`:"<span></span>"}${r.asset?`<button class="readbtn dl" data-dlref="${i}" title="Download this file">Download</button>`:"<span></span>"}${ed?`<button class="x" data-delref="${i}" aria-label="Remove">×</button>`:"<span></span>"}</div>`}).join("")||`<p class="muted">No drawings or spec sheets linked yet.</p>`}</div>
         ${ed?`<form class="mini r" data-form="ref">
           <select class="f" id="rk" name="kind"><option>Drawing</option><option>Spec sheet</option><option>Shop dwg</option><option>Sample</option><option>Quote</option><option>Link</option></select>
           <input class="f" id="rn" name="no" placeholder="Ref no. e.g. A-501">
@@ -2692,7 +2700,7 @@ function formSheet(it){
         <label>Lead time (weeks)<input class="f" id="fi-lead" name="leadWeeks" type="number" min="0" value="${esc(v.leadWeeks??"")}"></label>
         <label>Required on site<input class="f" id="fi-need" name="needBy" type="date" value="${esc(v.needBy||"")}"></label>
         <label>Unit cost (CAD)<input class="f" id="fi-cost" name="unitCost" type="number" step="any" min="0" value="${esc(v.unitCost??"")}"></label>
-        <label>Stage<select class="f" id="fi-status" name="status">${STAGES.map(s=>`<option ${s===v.status?"selected":""}>${s}</option>`).join("")}</select></label>
+        <label>Stage<select class="f" id="fi-status" name="status">${STAGES.map(s=>`<option value="${s}" ${s===v.status?"selected":""}>${stg(s)}</option>`).join("")}</select></label>
         ${assets?`<div class="full" style="font-size:12px;color:var(--muted)">Image
           <div class="photofield"><label class="btn ghost sm">${it&&it.photo?"Replace image":"Upload product or sample photo"}<input type="file" id="fi-photo" accept="image/jpeg,image/png,image/webp,image/gif" hidden></label><span class="mono" id="fi-photo-name">${it&&it.photo?"Current photo kept unless replaced":"Drop an image on the picture, or use a material plate below"}</span></div></div>`:""}
         <label class="full">Material plate
@@ -2979,7 +2987,7 @@ async function exportCSV(){
   const np=noPrices();
   const cols=["Order by","Code","Piece","Category","Zone","Qty","Unit","Supplier","Lead (wk)","Required on site",...(np?[]:[isClient()?"Unit price":"Unit cost","Extended"]),"Status","Specification","References"];
   const q=v=>`"${String(v??"").replace(/"/g,'""')}"`;
-  const rows=items.slice().sort((a,b)=>(orderBy(a)||8e15)-(orderBy(b)||8e15)).map(it=>{const ob=orderBy(it);return[ob?iso(ob):"",it.code,it.name,it.category,it.zone,it.qty,it.unit,it.supplier,it.leadWeeks,it.needBy,...(np?[]:[it.unitCost,(it.qty&&it.unitCost)?(it.qty*it.unitCost).toFixed(2):""]),it.status,
+  const rows=items.slice().sort((a,b)=>(orderBy(a)||8e15)-(orderBy(b)||8e15)).map(it=>{const ob=orderBy(it);return[ob?iso(ob):"",it.code,it.name,it.category,it.zone,it.qty,it.unit,it.supplier,it.leadWeeks,it.needBy,...(np?[]:[it.unitCost,(it.qty&&it.unitCost)?(it.qty*it.unitCost).toFixed(2):""]),stg(it.status),
     (it.specs||[]).map(s=>s.label+": "+s.value).join("; "),(it.refs||[]).map(r=>[r.kind,r.no,r.title].filter(Boolean).join(" ")).join("; ")].map(q).join(",")});
   const csv=[cols.map(q).join(","),...rows].join("\n");
   try{await downloads.save({filename:(project.name||"project").replace(/\W+/g,"-")+"-order-schedule.csv",data:new Blob([csv],{type:"text/csv"})});}catch(e){if(e&&e.code!=="cancelled"&&e.code!=="declined")toast("Export didn't complete.")}
@@ -3093,7 +3101,7 @@ function toDate(v){
   const m=t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);if(m)return m[1]+"-"+m[2].padStart(2,"0")+"-"+m[3].padStart(2,"0");
   const ms=Date.parse(t);return isNaN(ms)?null:iso(new Date(ms));
 }
-function toStage(v){const t=normH(v);if(!t)return null;if(/(deliver|on site|install|receiv)/.test(t))return"Delivered";if(/(order|\bpo\b|purchas)/.test(t))return"Ordered";if(/(approv|sign)/.test(t))return"Approved";if(/spec/.test(t))return"Specified";return"Concept"}
+function toStage(v){const t=normH(v);if(!t)return null;if(/(shop ?draw|deliver|on site|install|receiv|深化|到场)/.test(t))return"Delivered";if(/(order|\bpo\b|purchas|下单)/.test(t))return"Ordered";if(/(approv|sign|批准)/.test(t))return"Approved";if(/(spec|pric|报价|规格)/.test(t))return"Specified";return"Concept"}
 function toUnit(v){const t=normH(v).replace(/\./g,"");if(!t)return null;
   if(/^(m2|m²|sm|sqm|sq m|m\^2)$/.test(t))return"m²";if(/^(sf|sq ft|sqft|ft2|ft²)$/.test(t))return"sf";
   if(/^(lm|lin m|linear m|m)$/.test(t))return"lm";if(/^(lf|lin ft|linear ft)$/.test(t))return"lf";
@@ -3229,7 +3237,7 @@ function importSheet(){
     </section>
     <section class="sec"><header><h5>Preview</h5><span class="mono muted"><span>${pieces.length} pieces${skipped?` · ${skipped} rows without a name skipped`:""}</span>${(n=>n?` · <span>${n} picture${n===1?"":"s"} from the file</span>`:"")(pieces.filter(picOf).length)}</span></header>
       <div class="tablewrap" style="margin-top:0"><table><thead><tr><th>Code</th><th>Piece</th><th class="n">Qty</th><th>On site</th><th class="n">Lead</th><th>Stage</th><th class="n">Specs</th></tr></thead><tbody>
-      ${pieces.slice(0,6).map(p=>`<tr><td class="mono">${esc(p.code||"—")}</td><td>${esc(p.name)}</td><td class="n mono">${p.qty!=null?esc(p.qty)+" "+esc(p.unit||""):"—"}</td><td class="mono">${p.needBy?fmtD(parseD(p.needBy)):"—"}</td><td class="n mono">${p.leadWeeks!=null?esc(p.leadWeeks)+" wk":"—"}</td><td>${esc(p.status||"Concept")}</td><td class="n mono">${p.specs.length}</td></tr>`).join("")}
+      ${pieces.slice(0,6).map(p=>`<tr><td class="mono">${esc(p.code||"—")}</td><td>${esc(p.name)}</td><td class="n mono">${p.qty!=null?esc(p.qty)+" "+esc(p.unit||""):"—"}</td><td class="mono">${p.needBy?fmtD(parseD(p.needBy)):"—"}</td><td class="n mono">${p.leadWeeks!=null?esc(p.leadWeeks)+" wk":"—"}</td><td>${esc(stg(p.status||"Concept"))}</td><td class="n mono">${p.specs.length}</td></tr>`).join("")}
       ${pieces.length>6?`<tr><td colspan="7" class="muted">and ${pieces.length-6} more</td></tr>`:""}
       </tbody></table></div>
     </section>
@@ -3314,7 +3322,7 @@ function imageSheet(){
       :`<h2>${esc(im.title||"Untitled view")}</h2>${im.caption?`<p class="lede">${esc(im.caption)}</p>`:""}`}
       ${ed&&canDetect()?`<div class="detcta"><div><b>Find the materials in this view</b><span>Claude reads the image and drafts pieces for the schedule. You review them before anything is added.</span></div><button class="btn" data-a="detimg">Detect materials</button></div>`:""}
       <section class="sec"><header><h5>Pieces from this view</h5><span class="mono muted">${pcs.length}</span></header>
-        ${pcs.length?`<div class="minis">${pcs.map(p=>`<button class="mini-card" data-open="${p.id}"><img alt="" src="${imgFor(p,160)}"><span><b>${esc(p.name)}</b><span class="mono muted">${esc(p.code)} · ${esc(p.status)}</span></span></button>`).join("")}</div>`:`<p class="muted">None yet.</p>`}
+        ${pcs.length?`<div class="minis">${pcs.map(p=>`<button class="mini-card" data-open="${p.id}"><img alt="" src="${imgFor(p,160)}"><span><b>${esc(p.name)}</b><span class="mono muted">${esc(p.code)} · ${esc(stg(p.status))}</span></span></button>`).join("")}</div>`:`<p class="muted">None yet.</p>`}
       </section>
       ${ed?`<section class="sec"><header><h5>Remove image</h5></header>
         ${ui.confirmImgDel?`<div class="confirm">Remove this image from the project? Pieces detected from it stay in the book.<button class="btn danger sm" data-a="delimg">Remove image</button><button class="linkbtn" data-a="nodelimg">Keep it</button></div>`:`<span class="row2"><button class="btn danger sm" data-a="askdelimg">Remove from project</button><button class="btn ghost sm" data-a="imgtodraw">Move to Drawings</button></span>`}</section>`:""}
@@ -3549,12 +3557,12 @@ document.addEventListener("dragstart",e=>{if(e.target.closest&&e.target.closest(
 /* ---------- English / 中文 ---------- */
 const ZH={
 "Model":"型号","Unit cost (CAD)":"单价（加元）","No.":"序号","Picture":"图片","Product":"产品","Colour":"颜色","Unit price ¥":"单价 ¥","Total price ¥":"合计 ¥","Unit price $":"单价 $","Total price $":"合计 $","Unit cost (CNY)":"单价（人民币）","Drop an Excel file here":"将 Excel 文件拖放到这里","to fill the quotation: the agent's edited export, or any price list or supplier quote. You'll check the columns and see the changes before anything is saved.":"即可填充报价单：可以是代理修改后的导出文件，也可以是任何价目表或供应商报价。保存前可核对各列并查看更改。","Export Excel + drawings (ZIP)":"导出 Excel 和图纸（ZIP）","The Excel file plus every piece's drawings and references, one folder per piece":"Excel 文件及每个项目的图纸和参考资料，每个项目一个文件夹","Open the folder":"打开文件夹","Attachment":"附件","File":"文件","New":"新增","What":"更改内容","Was":"原值","Now":"新值","Details":"详情","Images":"图片","Duty %":"关税 %","✓ Seen":"✓ 已查看","✓ Mark seen":"✓ 标为已查看","Mark as seen":"标为已查看","Mark all seen":"全部标为已查看","Show in order schedule":"在订货计划中查看","Turn on alerts":"开启提醒","Alerts are on for this device while Sourcebook is open.":"此设备在打开选材手册时会收到提醒。","Alerts are off. You can allow them in your browser settings.":"提醒已关闭。可在浏览器设置中允许。","Export Excel":"导出 Excel","Drop the sourcing agent's Excel file here":"将采购代理的 Excel 文件拖放到这里","to bring in their prices, quantities and notes. You'll see every change before it's saved.":"即可导入其价格、数量和备注。保存前会显示每一项更改。","Choose Excel file":"选择 Excel 文件","Changes from Excel":"来自 Excel 的更改","Untick anything you don't want. Blank cells are left as they are.":"取消勾选不需要的更改。空白单元格保持不变。","Nothing in this file differs from the quotation.":"此文件与报价单没有差异。","Apply this change":"应用此更改","Unit price (CNY)":"单价（人民币）","Unit price (CAD)":"单价（加元）","Couldn't load the Excel tools. Check your connection and try again.":"无法加载 Excel 工具，请检查网络后重试。","Couldn't read that file. Save it as .xlsx and try again.":"无法读取该文件，请另存为 .xlsx 后重试。","That file doesn't have the ID column from a Sourcebook Excel export.":"该文件没有选材手册 Excel 导出中的 ID 列。","Drop an Excel file (.xlsx) exported from this quotation.":"请拖入从此报价单导出的 Excel 文件（.xlsx）。",
-"Download package":"下载资料包","Product sheet PDF with its drawings, spec sheets, photo and 3D model, in one ZIP":"产品资料 PDF 及其图纸、规格书、照片和 3D 模型，打包为一个 ZIP","Preparing the package…":"正在准备资料包…","The package couldn't be made. Try again.":"无法生成资料包，请重试。","Photo":"照片","Links":"链接","Sourcebook":"选材手册","Changes requested":"需修改","Client review":"客户审核","Specification":"规格","Save PDF":"保存 PDF","Send to agent":"发送给代理","Send the sourcing agent a note about this piece":"就此产品给采购代理发送留言","Note to the agent":"给代理的留言","e.g. Please confirm the walnut finish and the lead time for 6 pieces":"例如：请确认胡桃木饰面以及 6 件的交货期","Also email it to (QQ Mail)":"同时发送邮件至（QQ 邮箱）","Leave it blank to send it in Sourcebook only.":"留空则仅在选材手册中发送。","Email isn't set up yet, so the agent sees this in Sourcebook only, with an alert at the top of their screen.":"尚未设置邮件，代理将仅在选材手册中看到此留言，并在屏幕顶部收到提醒。","Sending…":"正在发送…","Write a note to the agent first.":"请先填写给代理的留言。","Sent to the agent by email.":"已通过邮件发送给代理。","Sent to the agent in Sourcebook.":"已在选材手册中发送给代理。","Couldn't send it. Check your connection and try again.":"无法发送，请检查网络后重试。","Notes to the sourcing agent":"给采购代理的留言","Notes from the studio":"工作室留言","Note from the studio":"工作室留言","Send another note":"再发一条留言","Studio":"工作室","Loading…":"正在加载…","That piece isn't in this project any more.":"该产品已不在此项目中。","That email doesn't look right.":"邮箱地址格式不正确。","Email isn't set up on this server yet. Add the SMTP settings in Render, or send it in Sourcebook only.":"此服务器尚未设置邮件。请在 Render 中添加 SMTP 设置，或仅在选材手册中发送。","The email couldn't be sent. Check the SMTP settings in Render and try again.":"邮件无法发送，请检查 Render 中的 SMTP 设置后重试。","From the Sourcing library":"来自采购图库","Open in Sourcing library ›":"在采购图库中打开 ›","This product isn't shown in the Sourcing library any more.":"此产品已不在采购图库中显示。","Download this product sheet as a PDF, ready to print or send":"将此产品资料下载为 PDF，可直接打印或发送","Preparing the PDF…":"正在生成 PDF…","PDF downloaded":"PDF 已下载","The PDF couldn't be made. Try again.":"无法生成 PDF，请重试。","Product sheet":"产品资料","Extended":"小计","Unit price":"单价","Required on site":"现场需用日期","Order by":"下单截止","Drawings & references":"图纸与参考资料","(attached in Sourcebook)":"（附于选材手册中）","Approved":"已批准","Code":"编号","Category":"类别","Status":"状态","Notes":"备注","Try again":"重试","Use this":"使用此项","Dismiss":"关闭","Add products or materials":"添加产品或材料","Spec sheet":"规格书","Link":"链接","Unit cost (CAD)":"单价（加元）","Unit cost (CNY)":"单价（人民币）","New piece":"新项目","Drop PDFs or images. Link other files (like .dwg) with the form instead.":"请拖入 PDF 或图片。其他文件（如 .dwg）请通过表单添加链接。","A finish, fixture, fitting or piece of furniture, with its image, specification and quantity. Or drop an image here.":"饰面、灯具、配件或家具，以及其图片、规格和数量。也可将图片拖到这里。","3D model":"3D 模型","Add a 3D model":"添加 3D 模型","GLB exported from Rhino, SketchUp or Revit, with its materials. Drop it here or choose a file. Up to 100 MB.":"从 Rhino、SketchUp 或 Revit 导出的含材质 GLB 文件。拖放到此处或选择文件，最大 100 MB。","Drag to turn · pinch or scroll to zoom":"拖动旋转 · 双指或滚轮缩放","Drag to turn · pinch or scroll to zoom · double-tap to reset":"拖动旋转 · 双指或滚轮缩放 · 双击复位","View in your room":"在您的房间中查看","View in 3D":"3D 查看","Replace model":"替换模型","Remove model":"移除模型","3D model added":"已添加 3D 模型","3D model removed":"已移除 3D 模型","USDZ added for iPhone and iPad":"已为 iPhone 和 iPad 添加 USDZ","Add USDZ for iPhone & iPad":"为 iPhone 和 iPad 添加 USDZ","Replace USDZ for iPhone & iPad":"替换 iPhone 和 iPad 的 USDZ","Full screen":"全屏","Upload failed. Try again.":"上传失败，请重试。","Open a product, then drop the model on its 3D model section.":"请先打开产品，再将模型拖到其 3D 模型区域。","Export as glTF Binary (.glb) so the textures travel inside one file.":"请导出为 glTF 二进制（.glb），使贴图包含在同一文件中。","Use a GLB file (or USDZ for iPhone and iPad).":"请使用 GLB 文件（iPhone 和 iPad 可用 USDZ）。","Add the GLB first. The USDZ is an extra for Apple AR.":"请先添加 GLB。USDZ 仅用于苹果 AR。","That isn't a GLB file. Export as glTF Binary (.glb).":"这不是 GLB 文件。请导出为 glTF 二进制（.glb）。","That model is over 100 MB.":"模型超过 100 MB。","The 3D viewer couldn't load. Check your connection.":"3D 查看器无法加载，请检查网络。","Admin":"管理员","Sourcing agent":"采购代理","Specifier / designer":"设计师","Client":"客户","Sign out":"退出登录","Signed in":"已登录","Client review":"客户审核","✓ Client approved":"✓ 客户已批准","Changes requested":"需修改","✓ Approved":"✓ 已批准","Let the studio know if this piece works for you.":"请告诉工作室此项目是否合适。","Waiting for the client's review.":"等待客户审核。","Add a note (optional)":"添加备注（可选）","Approve":"批准","Request changes":"要求修改","Clear my review":"撤销我的审核","Comments":"评论","No comments yet.":"暂无评论。","Ask a question or leave a note for the studio":"向工作室提问或留言","Write a comment":"写评论","Post":"发布","Remove comment":"删除评论","Approved. The studio can see it.":"已批准，工作室可以看到。","Sent to the studio.":"已发送给工作室。","Review cleared":"审核已撤销","Your role can't do that.":"您的角色无法执行此操作。","Clients can view, approve and comment.":"客户可以查看、批准和评论。","Only admins can delete projects.":"只有管理员可以删除项目。","Only admins can find products online.":"只有管理员可以在线查找产品。","← Projects":"← 项目",
+"Download package":"下载资料包","Product sheet PDF with its drawings, spec sheets, photo and 3D model, in one ZIP":"产品资料 PDF 及其图纸、规格书、照片和 3D 模型，打包为一个 ZIP","Preparing the package…":"正在准备资料包…","The package couldn't be made. Try again.":"无法生成资料包，请重试。","Photo":"照片","Links":"链接","Sourcebook":"选材手册","Changes requested":"需修改","Client review":"客户审核","Specification":"规格","Save PDF":"保存 PDF","Send to agent":"发送给代理","Send the sourcing agent a note about this piece":"就此产品给采购代理发送留言","Note to the agent":"给代理的留言","e.g. Please confirm the walnut finish and the lead time for 6 pieces":"例如：请确认胡桃木饰面以及 6 件的交货期","Also email it to (QQ Mail)":"同时发送邮件至（QQ 邮箱）","Leave it blank to send it in Sourcebook only.":"留空则仅在选材手册中发送。","Email isn't set up yet, so the agent sees this in Sourcebook only, with an alert at the top of their screen.":"尚未设置邮件，代理将仅在选材手册中看到此留言，并在屏幕顶部收到提醒。","Sending…":"正在发送…","Write a note to the agent first.":"请先填写给代理的留言。","Sent to the agent by email.":"已通过邮件发送给代理。","Sent to the agent in Sourcebook.":"已在选材手册中发送给代理。","Couldn't send it. Check your connection and try again.":"无法发送，请检查网络后重试。","Notes to the sourcing agent":"给采购代理的留言","Notes from the studio":"工作室留言","Note from the studio":"工作室留言","Send another note":"再发一条留言","Studio":"工作室","Loading…":"正在加载…","That piece isn't in this project any more.":"该产品已不在此项目中。","That email doesn't look right.":"邮箱地址格式不正确。","Email isn't set up on this server yet. Add the SMTP settings in Render, or send it in Sourcebook only.":"此服务器尚未设置邮件。请在 Render 中添加 SMTP 设置，或仅在选材手册中发送。","The email couldn't be sent. Check the SMTP settings in Render and try again.":"邮件无法发送，请检查 Render 中的 SMTP 设置后重试。","From the Sourcing library":"来自采购图库","Open in Sourcing library ›":"在采购图库中打开 ›","This product isn't shown in the Sourcing library any more.":"此产品已不在采购图库中显示。","Download this product sheet as a PDF, ready to print or send":"将此产品资料下载为 PDF，可直接打印或发送","Preparing the PDF…":"正在生成 PDF…","PDF downloaded":"PDF 已下载","The PDF couldn't be made. Try again.":"无法生成 PDF，请重试。","Product sheet":"产品资料","Extended":"小计","Unit price":"单价","Required on site":"现场需用日期","Order by":"下单截止","Drawings & references":"图纸与参考资料","(attached in Sourcebook)":"（附于选材手册中）","Approved":"已批准","Code":"编号","Category":"类别","Status":"状态","Notes":"备注","Try again":"重试","Use this":"使用此项","Dismiss":"关闭","Add products or materials":"添加产品或材料","Spec sheet":"规格书","Link":"链接","Unit cost (CAD)":"单价（加元）","Unit cost (CNY)":"单价（人民币）","New piece":"新项目","Drop PDFs, images or CAD files (DWG, DXF).":"请拖入 PDF、图片或 CAD 文件（DWG、DXF）。","A finish, fixture, fitting or piece of furniture, with its image, specification and quantity. Or drop an image here.":"饰面、灯具、配件或家具，以及其图片、规格和数量。也可将图片拖到这里。","3D model":"3D 模型","Add a 3D model":"添加 3D 模型","GLB exported from Rhino, SketchUp or Revit, with its materials. Drop it here or choose a file. Up to 100 MB.":"从 Rhino、SketchUp 或 Revit 导出的含材质 GLB 文件。拖放到此处或选择文件，最大 100 MB。","Drag to turn · pinch or scroll to zoom":"拖动旋转 · 双指或滚轮缩放","Drag to turn · pinch or scroll to zoom · double-tap to reset":"拖动旋转 · 双指或滚轮缩放 · 双击复位","View in your room":"在您的房间中查看","View in 3D":"3D 查看","Replace model":"替换模型","Remove model":"移除模型","3D model added":"已添加 3D 模型","3D model removed":"已移除 3D 模型","USDZ added for iPhone and iPad":"已为 iPhone 和 iPad 添加 USDZ","Add USDZ for iPhone & iPad":"为 iPhone 和 iPad 添加 USDZ","Replace USDZ for iPhone & iPad":"替换 iPhone 和 iPad 的 USDZ","Full screen":"全屏","Upload failed. Try again.":"上传失败，请重试。","Open a product, then drop the model on its 3D model section.":"请先打开产品，再将模型拖到其 3D 模型区域。","Export as glTF Binary (.glb) so the textures travel inside one file.":"请导出为 glTF 二进制（.glb），使贴图包含在同一文件中。","Use a GLB file (or USDZ for iPhone and iPad).":"请使用 GLB 文件（iPhone 和 iPad 可用 USDZ）。","Add the GLB first. The USDZ is an extra for Apple AR.":"请先添加 GLB。USDZ 仅用于苹果 AR。","That isn't a GLB file. Export as glTF Binary (.glb).":"这不是 GLB 文件。请导出为 glTF 二进制（.glb）。","That model is over 100 MB.":"模型超过 100 MB。","The 3D viewer couldn't load. Check your connection.":"3D 查看器无法加载，请检查网络。","Admin":"管理员","Sourcing agent":"采购代理","Specifier / designer":"设计师","Client":"客户","Sign out":"退出登录","Signed in":"已登录","Client review":"客户审核","✓ Client approved":"✓ 客户已批准","Changes requested":"需修改","✓ Approved":"✓ 已批准","Let the studio know if this piece works for you.":"请告诉工作室此项目是否合适。","Waiting for the client's review.":"等待客户审核。","Add a note (optional)":"添加备注（可选）","Approve":"批准","Request changes":"要求修改","Clear my review":"撤销我的审核","Comments":"评论","No comments yet.":"暂无评论。","Ask a question or leave a note for the studio":"向工作室提问或留言","Write a comment":"写评论","Post":"发布","Remove comment":"删除评论","Approved. The studio can see it.":"已批准，工作室可以看到。","Sent to the studio.":"已发送给工作室。","Review cleared":"审核已撤销","Your role can't do that.":"您的角色无法执行此操作。","Clients can view, approve and comment.":"客户可以查看、批准和评论。","Only admins can delete projects.":"只有管理员可以删除项目。","Only admins can find products online.":"只有管理员可以在线查找产品。","← Projects":"← 项目",
 "+ Add a cover image":"+ 添加封面图片","Choose an image or drop one here. Only admins can change it.":"选择一张图片或拖放到这里。只有管理员可以更改。","Change cover":"更换封面","Remove cover":"移除封面","Drop to use as the cover":"拖放到这里作为封面","Cover image added":"已添加封面图片",
 "Sourcebook":"选材手册","Sourcing library":"采购图库","Design to construction":"从设计到施工","Untitled":"未命名","project":"项目","Untitled project":"未命名项目",
 "Import":"导入","Add product":"添加产品","Edit project":"编辑项目","Update from sheet":"从表格更新","Linked Google Sheet ↗":"已关联 Google 表格 ↗",
-"Concept":"概念","Specified":"已定规格","Approved":"已批准","Ordered":"已下单","Delivered":"已到场",
-"Design intent":"设计意图","Spec + drawings":"规格 + 图纸","Client sign-off":"客户确认","PO placed":"已下采购单","On site":"已到现场",
+"Concept":"概念","Specified":"已定规格","Approved":"已批准","Ordered":"已下单","Delivered":"已到场","Under Review":"审核中","For Pricing":"待报价","Shop Drawing Review":"深化图审核",
+"Design intent":"设计意图","Spec + drawings":"规格 + 图纸","Being reviewed":"审核中","Awaiting prices":"等待报价","Shop drawings":"深化图","Client sign-off":"客户确认","PO placed":"已下采购单","On site":"已到现场",
 "Lookbook":"效果册","Project gallery":"项目图库","Order schedule":"订货计划","Finish schedule":"饰面表","Furniture schedule":"家具表","Decisions":"决策",
 "All":"全部","Finishes":"饰面","Stone":"石材","Millwork":"木作","Lighting":"灯具","Hardware":"五金","Plumbing":"洁具","Textiles":"织物","Furniture":"家具","Tile":"瓷砖","Glazing":"玻璃",
 "Filter by stage":"按阶段筛选","Preview with example pieces. Open this page from claude.ai to see and edit the live project.":"示例预览。请在 claude.ai 中打开此页面，查看并编辑实际项目。",
